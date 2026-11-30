@@ -24,7 +24,7 @@ topology file containing:
 - one link per switch-to-switch cable
 - a `startup-config` for each node, pointing at that switch's `.cfg` file
 - a `mgmt-ipv4` for each node, taken from the switch's Management interface
-- a `mgmt` block that sets the lab's management subnet to match the switches
+- a `mgmt` block that sets the lab's management subnet to cover all the switches
 
 ### Before you start
 
@@ -119,9 +119,12 @@ The script looks at every `interface Management...` stanza in a config
 one that has an `ip address` line. Management ports with no address are
 skipped.
 
-containerlab only accepts a `mgmt-ipv4` that is inside the lab's management
-network, so the script sets that network's subnet to the one most switches are
-in.
+Every switch keeps the management IP from its config; the switches do not
+have to be in the same subnet. containerlab puts all nodes on one management
+network and only accepts a `mgmt-ipv4` inside it, so the script sets that
+network's subnet to the smallest one that holds every management IP. For
+example, switches in `10.1.1.0/24` and `10.1.2.0/24` give a management
+network of `10.1.0.0/22`.
 
 ### Warnings
 
@@ -133,7 +136,7 @@ not stop the topology file being written.
 | has no links to any other switch | No description on that switch named another switch; check the description format |
 | port is already cabled elsewhere | Two descriptions claim the same port; the second link is skipped |
 | has no Management interface IP address | No `mgmt-ipv4` is written; containerlab picks an address |
-| management IP is outside the subnet | The switch is not in the subnet most switches use; no `mgmt-ipv4` is written |
+| the management IPs are far apart | The network needed to hold them all is wider than a /16; the container runtime may refuse it, or it may cover addresses the lab host needs to reach for real |
 | management IP is already used | Two switches share an address; the second gets no `mgmt-ipv4` |
 | management IP is the first address in the subnet | containerlab gives that address to the lab host, so the deploy is likely to fail |
 | config uses Management1, but cEOS has Management0 | The management stanza in the config may not apply to the port cEOS actually has; check management access after the first boot |

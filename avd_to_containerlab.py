@@ -284,16 +284,18 @@ def main():
     warnings = []
     links = discover_links(descriptions_by_hostname, warnings)
 
-    # Step 3: work out the management network. containerlab puts every node
-    # on one management subnet, so use the subnet most switches are in and
-    # leave mgmt-ipv4 off any switch that is outside it.
+    # Step 3: work out the management network. Every switch keeps the
+    # management IP from its config, whatever subnet it is in. containerlab
+    # puts all nodes on one management network and only accepts a mgmt-ipv4
+    # inside it, so that network is made just wide enough to hold them all:
+    # start from one switch's subnet and widen it until every IP fits.
     hostnames = sorted(descriptions_by_hostname, key=natural_sort_key)
-    subnet_counts = {}
-    for management in management_by_hostname.values():
-        if management is not None:
-            subnet = management[1].network
-            subnet_counts[subnet] = subnet_counts.get(subnet, 0) + 1
-    management_subnet = max(subnet_counts, key=subnet_counts.get) if subnet_counts else None
+    management_addresses = [
+        management[1] for management in management_by_hostname.values() if management is not None]
+    management_subnet = management_addresses[0].network if management_addresses else None
+    while management_subnet is not None and not all(
+            address.ip in management_subnet for address in management_addresses):
+        management_subnet = management_subnet.supernet()
 
     # containerlab resolves startup-config relative to the topology file, so
     # write each config path relative to the folder the topology goes in.
@@ -308,9 +310,6 @@ def main():
         if management is None:
             warnings.append(f"{hostname} has no Management interface IP address; "
                             f"containerlab will pick its management IP")
-        elif management[1].network != management_subnet:
-            warnings.append(f"{hostname} management IP {management[1]} is outside "
-                            f"{management_subnet}; containerlab will pick its management IP")
         elif management[1].ip in hostname_by_management_ip:
             warnings.append(f"{hostname} management IP {management[1].ip} is already used by "
                             f"{hostname_by_management_ip[management[1].ip]}; "
@@ -329,6 +328,13 @@ def main():
                 warnings.append(f"{hostname} config uses {management_interface_name}, but cEOS in "
                                 f"containerlab has Management0; check management access")
         nodes.append((hostname, startup_config, management_ipv4))
+
+    # Management IPs from unrelated ranges need a very wide network to hold
+    # them, which the container runtime may refuse or which may swallow
+    # addresses the lab host needs to reach for real.
+    if management_subnet is not None and management_subnet.prefixlen < 16:
+        warnings.append(f"the management IPs are far apart, so the lab management network is "
+                        f"{management_subnet}; check that is acceptable on the lab host")
 
     # Step 4: write the containerlab topology file.
     topology_path.write_text(
