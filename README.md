@@ -24,7 +24,6 @@ topology file containing:
 - one link per switch-to-switch cable
 - a `startup-config` for each node, pointing at that switch's `.cfg` file
 - a `mgmt-ipv4` for each node, taken from the switch's Management interface
-- a `mgmt` block that sets the lab's management subnet to cover all the switches
 
 ### Before you start
 
@@ -68,10 +67,6 @@ written relative to that folder, so they still point at the configs.
 
 ```yaml
 name: "fabric-lab"
-
-mgmt:
-  network: "fabric-lab-mgmt"
-  ipv4-subnet: "172.16.1.0/24"
 
 topology:
   kinds:
@@ -119,12 +114,24 @@ The script looks at every `interface Management...` stanza in a config
 one that has an `ip address` line. Management ports with no address are
 skipped.
 
-Every switch keeps the management IP from its config; the switches do not
-have to be in the same subnet. containerlab puts all nodes on one management
-network and only accepts a `mgmt-ipv4` inside it, so the script sets that
-network's subnet to the smallest one that holds every management IP. For
-example, switches in `10.1.1.0/24` and `10.1.2.0/24` give a management
-network of `10.1.0.0/22`.
+Every switch keeps the management IP from its config; the script does not
+check which subnet it is in.
+
+The script does not write a `mgmt` block, so the lab uses containerlab's
+management network as it is set up on the lab host (`172.20.20.0/24` on the
+`clab` network unless you have changed it). containerlab only accepts a
+`mgmt-ipv4` that is inside that network, so if the switches' management IPs
+are in a different range the deploy will fail until the management network
+is set to match, for example by adding this to the top of the topology file:
+
+```yaml
+mgmt:
+  network: fabric-lab-mgmt
+  ipv4-subnet: 172.16.1.0/24
+```
+
+The file is overwritten each time the script runs, so the block has to be
+added again after regenerating.
 
 ### Warnings
 
@@ -136,16 +143,14 @@ not stop the topology file being written.
 | has no links to any other switch | No description on that switch named another switch; check the description format |
 | port is already cabled elsewhere | Two descriptions claim the same port; the second link is skipped |
 | has no Management interface IP address | No `mgmt-ipv4` is written; containerlab picks an address |
-| the management IPs are far apart | The network needed to hold them all is wider than a /16; the container runtime may refuse it, or it may cover addresses the lab host needs to reach for real |
 | management IP is already used | Two switches share an address; the second gets no `mgmt-ipv4` |
-| management IP is the first address in the subnet | containerlab gives that address to the lab host, so the deploy is likely to fail |
 | config uses Management1, but cEOS has Management0 | The management stanza in the config may not apply to the port cEOS actually has; check management access after the first boot |
 
 ### Things to check on the lab host
 
-- The management subnet in the topology is created as a local container
-  network. If the lab host can already reach that subnet for real, the two
-  will clash.
+- The management IPs must be inside containerlab's management network (see
+  above), and the first address in that network belongs to the lab host, so
+  no switch can use it.
 - Hostnames come from the `hostname` line inside each config. Two configs with
   the same hostname stop the script with an error.
 
