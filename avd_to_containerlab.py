@@ -3,8 +3,13 @@
 
 Reads the <hostname>.cfg files AVD produces, works out which switch ports are
 cabled to which, and writes a containerlab topology file with one cEOS node
-per switch and one link per cable. Nothing else is configured: the lab comes
-up with the fabric's physical connectivity and blank switches.
+per switch and one link per cable. Each node is pointed at its own .cfg file
+as its startup-config, and is given the management IP address found in that
+config (mgmt-ipv4), so the lab boots with the AVD configs already applied.
+
+Run it from the folder that holds the configs so the topology file is written
+next to them; containerlab resolves startup-config paths relative to the
+topology file.
 
 Cabling is taken from the interface descriptions AVD generates, which name the
 peer switch and peer port, for example:
@@ -14,12 +19,15 @@ peer switch and peer port, for example:
 Only the Python standard library is used.
 
 Example:
-    ./avd_to_containerlab.py --configs-directory intended/configs \
+    cd intended/configs
+    avd_to_containerlab.py --configs-directory . \
         --lab-name fabric-lab --ceos-image ceos:4.32.2F
     sudo containerlab deploy -t fabric-lab.clab.yml
 """
 
 import argparse
+import ipaddress
+import os
 import re
 import sys
 from pathlib import Path
@@ -35,6 +43,13 @@ HOSTNAME_PATTERN = re.compile(r"^hostname (?P<hostname>\S+)")
 # Front-panel ports only: sub-interfaces, Port-Channels, Vlans, Loopbacks and
 # Management ports do not match.
 ETHERNET_INTERFACE_PATTERN = re.compile(r"^interface (?P<interface_name>Ethernet\d+(?:/\d+)*)$")
+
+#   interface Management1      interface Management0
+MANAGEMENT_INTERFACE_PATTERN = re.compile(r"^interface (?P<interface_name>Management\d+(?:/\d+)*)$")
+
+#      ip address 172.16.1.11/24
+# The primary address only: "ip address ... secondary" does not match.
+IPV4_ADDRESS_PATTERN = re.compile(r"^\s+ip address (?P<address>\d+\.\d+\.\d+\.\d+/\d+)\s*$")
 
 #      description P2P_LINK_TO_DC1-SPINE1_Ethernet1
 DESCRIPTION_PATTERN = re.compile(r"^\s+description (?P<description>.+)$")
@@ -52,13 +67,18 @@ DESCRIPTION_PEER_INTERFACE_PATTERN = re.compile(
 # Reading the AVD configs
 # --------------------------------------------------------------------------
 
-# Read one AVD .cfg file and return the switch hostname plus the description
-# of every front-panel port: (hostname, {interface name: description}).
-# If the file has no "hostname" line the file name is used instead.
+# Read one AVD .cfg file and return three things:
+#   - the switch hostname (the file name is used if there is no "hostname" line)
+#   - the description of every front-panel port: {interface name: description}
+#   - the management port and its address: (interface name, IPv4Interface),
+#     or None when no Management interface has an IPv4 address. If there are
+#     several, the first one in the file wins.
 def read_switch_config(config_path):
     hostname = config_path.stem
     description_by_interface = {}
+    management = None
     current_interface_name = None
+    current_management_name = None
 
     for config_line in config_path.read_text(encoding="utf-8", errors="replace").splitlines():
         hostname_match = HOSTNAME_PATTERN.match(config_line)
@@ -71,7 +91,19 @@ def read_switch_config(config_path):
             interface_match = ETHERNET_INTERFACE_PATTERN.match(config_line)
             current_interface_name = (
                 interface_match.group("interface_name") if interface_match else None)
+            management_match = MANAGEMENT_INTERFACE_PATTERN.match(config_line)
+            current_management_name = (
+                management_match.group("interface_name") if management_match else None)
             continue
+
+        # An indented line inside a Management stanza: keep its IP address.
+        address_match = IPV4_ADDRESS_PATTERN.match(config_line)
+        if current_management_name and address_match and management is None:
+            try:
+                management = (current_management_name,
+                              ipaddress.IPv4Interface(address_match.group("address")))
+            except ValueError:
+                pass  # not a valid address; treat as if it was not there
 
         # An indented line inside an Ethernet stanza: keep its description.
         description_match = DESCRIPTION_PATTERN.match(config_line)
@@ -79,7 +111,7 @@ def read_switch_config(config_path):
             description_by_interface[current_interface_name] = (
                 description_match.group("description").strip())
 
-    return hostname, description_by_interface
+    return hostname, description_by_interface, management
 
 
 # --------------------------------------------------------------------------
@@ -166,11 +198,24 @@ def eos_interface_to_container_interface(eos_interface_name):
 # Build the text of the containerlab topology file: one cEOS node per switch
 # and one link per cable. The YAML is written by hand so the script needs no
 # third-party packages.
-def render_topology_yaml(lab_name, ceos_image, hostnames, links):
+#   nodes: a list of (hostname, startup-config path, mgmt-ipv4 or None)
+#   management_subnet: the subnet the mgmt-ipv4 addresses live in, or None.
+#     containerlab only accepts a mgmt-ipv4 that is inside its management
+#     network, so that network is defined here to match the switch configs.
+def render_topology_yaml(lab_name, ceos_image, nodes, links, management_subnet):
     yaml_lines = [
         "# Generated by avd_to_containerlab.py - do not edit, regenerate instead.",
         f'name: "{lab_name}"',
         "",
+    ]
+    if management_subnet is not None:
+        yaml_lines += [
+            "mgmt:",
+            f'  network: "{lab_name}-mgmt"',
+            f'  ipv4-subnet: "{management_subnet}"',
+            "",
+        ]
+    yaml_lines += [
         "topology:",
         "  kinds:",
         "    ceos:",
@@ -178,8 +223,14 @@ def render_topology_yaml(lab_name, ceos_image, hostnames, links):
         "",
         "  nodes:",
     ]
-    for hostname in hostnames:
-        yaml_lines += [f'    "{hostname}":', "      kind: ceos"]
+    for hostname, startup_config, management_ipv4 in nodes:
+        yaml_lines += [
+            f'    "{hostname}":',
+            "      kind: ceos",
+            f'      startup-config: "{startup_config}"',
+        ]
+        if management_ipv4 is not None:
+            yaml_lines.append(f'      mgmt-ipv4: "{management_ipv4}"')
 
     yaml_lines += ["", "  links:" if links else "  links: []"]
     for (first_hostname, first_interface), (second_hostname, second_interface) in links:
@@ -216,12 +267,16 @@ def main():
 
     # Step 1: read every .cfg file in the configs directory.
     descriptions_by_hostname = {}
+    config_path_by_hostname = {}
+    management_by_hostname = {}
     for config_path in sorted(arguments.configs_directory.glob("*.cfg")):
-        hostname, description_by_interface = read_switch_config(config_path)
+        hostname, description_by_interface, management = read_switch_config(config_path)
         if hostname in descriptions_by_hostname:
             print(f"error: more than one config has hostname {hostname!r}", file=sys.stderr)
             return 1
         descriptions_by_hostname[hostname] = description_by_interface
+        config_path_by_hostname[hostname] = config_path
+        management_by_hostname[hostname] = management
     if not descriptions_by_hostname:
         print(f"error: no .cfg files found in {arguments.configs_directory}", file=sys.stderr)
         return 1
@@ -230,16 +285,64 @@ def main():
     warnings = []
     links = discover_links(descriptions_by_hostname, warnings)
 
-    # Step 3: write the containerlab topology file.
+    # Step 3: work out the management network. containerlab puts every node
+    # on one management subnet, so use the subnet most switches are in and
+    # leave mgmt-ipv4 off any switch that is outside it.
     hostnames = sorted(descriptions_by_hostname, key=natural_sort_key)
+    subnet_counts = {}
+    for management in management_by_hostname.values():
+        if management is not None:
+            subnet = management[1].network
+            subnet_counts[subnet] = subnet_counts.get(subnet, 0) + 1
+    management_subnet = max(subnet_counts, key=subnet_counts.get) if subnet_counts else None
+
+    # containerlab resolves startup-config relative to the topology file, so
+    # write each config path relative to the folder the topology goes in.
+    topology_directory = topology_path.resolve().parent
+    nodes = []
+    hostname_by_management_ip = {}
+    for hostname in hostnames:
+        startup_config = Path(os.path.relpath(
+            config_path_by_hostname[hostname].resolve(), topology_directory)).as_posix()
+        management_ipv4 = None
+        management = management_by_hostname[hostname]
+        if management is None:
+            warnings.append(f"{hostname} has no Management interface IP address; "
+                            f"containerlab will pick its management IP")
+        elif management[1].network != management_subnet:
+            warnings.append(f"{hostname} management IP {management[1]} is outside "
+                            f"{management_subnet}; containerlab will pick its management IP")
+        elif management[1].ip in hostname_by_management_ip:
+            warnings.append(f"{hostname} management IP {management[1].ip} is already used by "
+                            f"{hostname_by_management_ip[management[1].ip]}; "
+                            f"containerlab will pick its management IP")
+        else:
+            management_interface_name, management_address = management
+            management_ipv4 = management_address.ip
+            hostname_by_management_ip[management_ipv4] = hostname
+            # The first address in the subnet is taken by the container
+            # bridge on the lab host, so a switch cannot have it as well.
+            if management_ipv4 == next(management_subnet.hosts(), None):
+                warnings.append(f"{hostname} management IP {management_ipv4} is the first address "
+                                f"in {management_subnet}, which containerlab gives to the lab host")
+            # cEOS in containerlab calls its management port Management0.
+            if management_interface_name != "Management0":
+                warnings.append(f"{hostname} config uses {management_interface_name}, but cEOS in "
+                                f"containerlab has Management0; check management access")
+        nodes.append((hostname, startup_config, management_ipv4))
+
+    # Step 4: write the containerlab topology file.
     topology_path.write_text(
-        render_topology_yaml(arguments.lab_name, arguments.ceos_image, hostnames, links),
+        render_topology_yaml(arguments.lab_name, arguments.ceos_image, nodes, links,
+                             management_subnet if hostname_by_management_ip else None),
         encoding="utf-8")
 
-    # Step 4: summarise. A switch with no links at all is worth a look, as it
+    # Step 5: summarise. A switch with no links at all is worth a look, as it
     # usually means its descriptions were not in a recognised format.
     print(f"switches : {len(hostnames)}")
     print(f"links    : {len(links)}")
+    print(f"mgmt IPs : {len(hostname_by_management_ip)}"
+          + (f" in {management_subnet}" if hostname_by_management_ip else ""))
     print(f"topology : {topology_path}")
     linked_hostnames = {port[0] for link in links for port in link}
     for hostname in hostnames:
