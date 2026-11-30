@@ -34,14 +34,15 @@ topology file containing:
 
 ### Usage
 
-Run the script from the folder that holds the configs. The topology file is
+Run the script from the folder that holds the configs. With no
+`--configs-directory` it reads the `.cfg` files in the current folder. The
+topology file is
 written to the current folder, and containerlab looks for each `startup-config`
 relative to the topology file, so the two need to stay together.
 
 ```
 cd intended/configs
-python3 /path/to/avd_to_containerlab.py --configs-directory . \
-    --lab-name fabric-lab --ceos-image ceos:4.32.2F
+python3 /path/to/avd_to_containerlab.py --lab-name fabric-lab --ceos-image ceos:4.32.2F
 sudo containerlab deploy -t fabric-lab.clab.yml
 ```
 
@@ -55,7 +56,7 @@ sudo containerlab destroy -t fabric-lab.clab.yml
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--configs-directory` | required | Folder of AVD `.cfg` files |
+| `--configs-directory` | current folder | Folder of AVD `.cfg` files |
 | `--lab-name` | `fabric-lab` | containerlab lab name; also names the output file |
 | `--ceos-image` | `ceos:latest` | cEOS image name as imported into docker/podman |
 | `--topology-file` | `./<lab-name>.clab.yml` | Where to write the topology |

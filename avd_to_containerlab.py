@@ -20,8 +20,7 @@ Only the Python standard library is used.
 
 Example:
     cd intended/configs
-    avd_to_containerlab.py --configs-directory . \
-        --lab-name fabric-lab --ceos-image ceos:4.32.2F
+    avd_to_containerlab.py --lab-name fabric-lab --ceos-image ceos:4.32.2F
     sudo containerlab deploy -t fabric-lab.clab.yml
 """
 
@@ -251,8 +250,8 @@ def main():
     argument_parser = argparse.ArgumentParser(
         description="Generate a containerlab cEOS topology from Arista AVD switch configs.")
     argument_parser.add_argument(
-        "--configs-directory", type=Path, required=True,
-        help="directory of AVD generated .cfg files (usually intended/configs)")
+        "--configs-directory", type=Path, default=Path("."),
+        help="directory of AVD generated .cfg files (default: the current directory)")
     argument_parser.add_argument(
         "--lab-name", default="fabric-lab",
         help="containerlab lab name (default: fabric-lab)")
