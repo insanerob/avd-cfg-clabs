@@ -24,6 +24,7 @@ topology file containing:
 - one link per switch-to-switch cable
 - a `startup-config` for each node, pointing at that switch's `.cfg` file
 - a `mgmt-ipv4` for each node, taken from the switch's Management interface
+- a `mgmt` block that sets the lab's management network to the switches' subnet
 
 ### Before you start
 
@@ -59,8 +60,8 @@ sudo containerlab destroy -t fabric-lab.clab.yml
 | `--lab-name` | `fabric-lab` | containerlab lab name; also names the output file |
 | `--ceos-image` | `ceos:latest` | cEOS image name as imported into docker/podman |
 | `--topology-file` | `./<lab-name>.clab.yml` | Where to write the topology |
-| `--mgmt-network` | not written | Docker network name for the lab management network |
-| `--mgmt-subnet` | not written | Subnet for the lab management network; must contain the switches' management IPs |
+| `--mgmt-network` | `<lab-name>-mgmt` | Docker network name for the lab management network |
+| `--mgmt-subnet` | first switch's subnet | Subnet for the lab management network; must contain the switches' management IPs |
 
 If you set `--topology-file` to another folder, the `startup-config` paths are
 written relative to that folder, so they still point at the configs.
@@ -69,6 +70,10 @@ written relative to that folder, so they still point at the configs.
 
 ```yaml
 name: "fabric-lab"
+
+mgmt:
+  network: "fabric-lab-mgmt"
+  ipv4-subnet: "172.16.1.0/24"
 
 topology:
   kinds:
@@ -119,18 +124,8 @@ skipped.
 Every switch keeps the management IP from its config; the script does not
 check which subnet it is in.
 
-By default the script does not write a `mgmt` block, so the lab uses
-containerlab's own management network (`172.20.20.0/24` on a Docker network
-called `clab`). containerlab only accepts a `mgmt-ipv4` that is inside the
-management network, so if the switches' management IPs are in a different
-range the deploy fails. Set the management network to match with
-`--mgmt-network` and `--mgmt-subnet`:
-
-```
-avd_to_containerlab.py --mgmt-network fabric-lab-mgmt --mgmt-subnet 172.16.1.0/24
-```
-
-which adds this to the top of the topology file:
+The script writes a `mgmt` block at the top of the topology file, which sets
+the lab's management network:
 
 ```yaml
 mgmt:
@@ -138,11 +133,20 @@ mgmt:
   ipv4-subnet: "172.16.1.0/24"
 ```
 
-The same options fix the deploy error `subnet 172.20.20.0/24 already in use
-by Docker network "..."`, which means another lab on the host already has
-containerlab's default subnet under a different network name. Either give
-this lab its own name and subnet as above, or join the existing network by
-passing its name and subnet.
+- `network` is the Docker network containerlab creates for the lab. It
+  defaults to `<lab-name>-mgmt`; change it with `--mgmt-network`.
+- `ipv4-subnet` defaults to the subnet of the first switch (in hostname
+  order) that has a management IP; change it with `--mgmt-subnet`.
+
+containerlab only accepts a `mgmt-ipv4` that is inside this subnet. If some
+switches are in a different subnet from the first one, the script warns, and
+you need to pass a `--mgmt-subnet` wide enough to hold them all, for example
+`--mgmt-subnet 10.1.0.0/22` for switches in `10.1.1.0/24` and `10.1.2.0/24`.
+
+The subnet must not overlap one that another Docker network on the lab host
+already uses, or the deploy fails with `subnet ... already in use by Docker
+network "..."`. If no switch has a management IP and no `--mgmt-subnet` is
+given, the block is left out and containerlab uses its own default network.
 
 ### Warnings
 
@@ -154,15 +158,16 @@ not stop the topology file being written.
 | has no links to any other switch | No description on that switch named another switch; check the description format |
 | port is already cabled elsewhere | Two descriptions claim the same port; the second link is skipped |
 | has no Management interface IP address | No `mgmt-ipv4` is written; containerlab picks an address |
-| management IP is outside --mgmt-subnet | The address is not in the subnet you gave; containerlab will refuse to deploy |
+| management IP is outside the management subnet | The switch is not in the subnet written to the `mgmt` block; containerlab will refuse to deploy until `--mgmt-subnet` covers it |
 | management IP is already used | Two switches share an address; the second gets no `mgmt-ipv4` |
 | config uses Management1, but cEOS has Management0 | The management stanza in the config may not apply to the port cEOS actually has; check management access after the first boot |
 
 ### Things to check on the lab host
 
-- The management IPs must be inside containerlab's management network (see
-  above), and the first address in that network belongs to the lab host, so
-  no switch can use it.
+- The first address in the management subnet is taken by the lab host, so no
+  switch can use it.
+- While the lab is running, the lab host routes the management subnet to the
+  lab. Do not use a range the host needs to reach for real.
 - Hostnames come from the `hostname` line inside each config. Two configs with
   the same hostname stop the script with an error.
 

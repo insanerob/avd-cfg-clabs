@@ -199,9 +199,10 @@ def eos_interface_to_container_interface(eos_interface_name):
 # third-party packages.
 #   nodes: a list of (hostname, startup-config path, mgmt-ipv4 or None)
 #   management_network, management_subnet: the Docker network name and
-#     subnet for the lab's management network. A mgmt block is written only
-#     when at least one of them is given; otherwise containerlab uses its own
-#     default network and the mgmt-ipv4 addresses must fall inside that.
+#     subnet for the lab's management network, written as the mgmt block.
+#     containerlab only accepts a mgmt-ipv4 that is inside this subnet. With
+#     no subnet (no switch has a management IP) the block is left out and
+#     containerlab uses its own default network.
 def render_topology_yaml(lab_name, ceos_image, nodes, links,
                          management_network=None, management_subnet=None):
     yaml_lines = [
@@ -209,13 +210,13 @@ def render_topology_yaml(lab_name, ceos_image, nodes, links,
         f'name: "{lab_name}"',
         "",
     ]
-    if management_network or management_subnet:
-        yaml_lines.append("mgmt:")
-        if management_network:
-            yaml_lines.append(f'  network: "{management_network}"')
-        if management_subnet:
-            yaml_lines.append(f'  ipv4-subnet: "{management_subnet}"')
-        yaml_lines.append("")
+    if management_subnet:
+        yaml_lines += [
+            "mgmt:",
+            f'  network: "{management_network}"',
+            f'  ipv4-subnet: "{management_subnet}"',
+            "",
+        ]
     yaml_lines += [
         "topology:",
         "  kinds:",
@@ -266,12 +267,12 @@ def main():
     argument_parser.add_argument(
         "--mgmt-network",
         help="Docker network name for the lab management network "
-             "(default: not written, containerlab uses its own 'clab' network)")
+             "(default: <lab-name>-mgmt)")
     argument_parser.add_argument(
         "--mgmt-subnet", type=ipaddress.IPv4Network,
         help="subnet for the lab management network, e.g. 172.16.1.0/24; must contain "
-             "the switches' management IPs (default: not written, containerlab "
-             "uses 172.20.20.0/24)")
+             "the switches' management IPs (default: the subnet of the first switch "
+             "that has a management IP)")
     arguments = argument_parser.parse_args()
     topology_path = arguments.topology_file or Path(f"{arguments.lab_name}.clab.yml")
 
@@ -299,6 +300,16 @@ def main():
     # switch keeps the management IP from its config, whatever subnet it is in.
     hostnames = sorted(descriptions_by_hostname, key=natural_sort_key)
 
+    # The lab management network uses the subnet of the first switch that has
+    # a management IP, unless --mgmt-subnet says otherwise.
+    management_network = arguments.mgmt_network or f"{arguments.lab_name}-mgmt"
+    management_subnet = arguments.mgmt_subnet
+    if management_subnet is None:
+        for hostname in hostnames:
+            if management_by_hostname[hostname] is not None:
+                management_subnet = management_by_hostname[hostname][1].network
+                break
+
     # containerlab resolves startup-config relative to the topology file, so
     # write each config path relative to the folder the topology goes in.
     topology_directory = topology_path.resolve().parent
@@ -325,22 +336,23 @@ def main():
                 warnings.append(f"{hostname} config uses {management_interface_name}, but cEOS in "
                                 f"containerlab has Management0; check management access")
             # containerlab refuses a mgmt-ipv4 outside the management subnet.
-            if arguments.mgmt_subnet and management_ipv4 not in arguments.mgmt_subnet:
-                warnings.append(f"{hostname} management IP {management_ipv4} is outside "
-                                f"--mgmt-subnet {arguments.mgmt_subnet}; the deploy will fail")
+            if management_ipv4 not in management_subnet:
+                warnings.append(f"{hostname} management IP {management_ipv4} is outside the "
+                                f"management subnet {management_subnet}; the deploy will fail")
         nodes.append((hostname, startup_config, management_ipv4))
 
     # Step 4: write the containerlab topology file.
     topology_path.write_text(
         render_topology_yaml(arguments.lab_name, arguments.ceos_image, nodes, links,
-                             arguments.mgmt_network, arguments.mgmt_subnet),
+                             management_network, management_subnet),
         encoding="utf-8")
 
     # Step 5: summarise. A switch with no links at all is worth a look, as it
     # usually means its descriptions were not in a recognised format.
     print(f"switches : {len(hostnames)}")
     print(f"links    : {len(links)}")
-    print(f"mgmt IPs : {len(hostname_by_management_ip)}")
+    print(f"mgmt IPs : {len(hostname_by_management_ip)}"
+          + (f" (network {management_network}, {management_subnet})" if management_subnet else ""))
     print(f"topology : {topology_path}")
     linked_hostnames = {port[0] for link in links for port in link}
     for hostname in hostnames:
