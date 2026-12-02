@@ -22,12 +22,12 @@ boot the fabric as a containerlab lab:
 
 - `<lab-name>.clab.yml`: the topology, with one cEOS node per switch and one
   link per switch-to-switch cable
-- `clab_configs/`: a lab copy of each switch config, used as the node's
-  `startup-config`
+- a lab copy of each switch config, used as the node's `startup-config`
 - `hosts_clab`: each switch's hostname and lab management IP, in `/etc/hosts`
   format
 
-The AVD configs themselves are never modified.
+All of it goes into one folder, `clab_configs`, so the lab can be moved by
+copying that folder. The AVD configs themselves are never modified.
 
 ### Before you start
 
@@ -39,20 +39,30 @@ The AVD configs themselves are never modified.
 
 Run the script from the folder that holds the configs. With no
 `--configs-directory` it reads the `.cfg` files in the current folder. The
-output is written to the current folder.
+output is written to a `clab_configs` folder inside the current folder:
+
+```
+clab_configs/
+    fabric-lab.clab.yml
+    hosts_clab
+    dc1-leaf1a.cfg
+    dc1-spine1.cfg
+```
+
+Deploy from inside that folder:
 
 ```
 cd intended/configs
 python3 /path/to/avd_to_containerlab.py --lab-name fabric-lab --ceos-image ceos:4.32.2F
+cd clab_configs
 sudo containerlab deploy -t fabric-lab.clab.yml
 ```
 
 If you generate the files on one machine and deploy on another, copy the
-topology file, the `clab_configs` folder and `hosts_clab` together, keeping
-`clab_configs` beside the topology file:
+contents of the folder across and deploy there:
 
 ```
-scp -r fabric-lab.clab.yml clab_configs hosts_clab user@lab-server:/opt/labs/fabric-lab/
+scp clab_configs/* user@lab-server:/opt/labs/fabric-lab/
 ```
 
 To tear the lab down again:
@@ -62,7 +72,7 @@ sudo containerlab destroy -t fabric-lab.clab.yml --cleanup
 ```
 
 `--cleanup` removes the lab's saved state, so the next deploy starts from the
-configs in `clab_configs` again.
+startup-configs again.
 
 ### Options
 
@@ -71,7 +81,7 @@ configs in `clab_configs` again.
 | `--configs-directory` | current folder | Folder of AVD `.cfg` files |
 | `--lab-name` | `fabric-lab` | containerlab lab name; also names the output file |
 | `--ceos-image` | `ceos:latest` | cEOS image name as imported into docker/podman |
-| `--topology-file` | `./<lab-name>.clab.yml` | Where to write the topology; `clab_configs` and `hosts_clab` go in the same folder |
+| `--output-directory` | `./clab_configs` | Folder the topology file, lab configs and `hosts_clab` are written to |
 | `--mgmt-subnet` | `172.20.20.0/24` | Management range the switches get addresses from |
 | `--mgmt-network` | not set | Docker network name for the lab management network |
 
@@ -92,11 +102,11 @@ topology:
   nodes:
     "dc1-leaf1a":
       kind: ceos
-      startup-config: "clab_configs/dc1-leaf1a.cfg"
+      startup-config: "dc1-leaf1a.cfg"
       mgmt-ipv4: "172.20.20.2"
     "dc1-spine1":
       kind: ceos
-      startup-config: "clab_configs/dc1-spine1.cfg"
+      startup-config: "dc1-spine1.cfg"
       mgmt-ipv4: "172.20.20.3"
 
   links:
@@ -143,7 +153,7 @@ or `Management1/1`, and a cEOS container only has `Management0`.
 
 ### What changes in the lab copy of a config
 
-Each file in `clab_configs` is the AVD config with these changes, which make
+Each `.cfg` file in `clab_configs` is the AVD config with these changes, which make
 the switch reachable from the lab server:
 
 1. An `interface Management0` stanza is added at the end, in VRF `MGMT`, with
@@ -219,8 +229,9 @@ not stop the files being written.
 - Entry 998 only helps if no earlier entry in the ACL denies the lab server.
 - Hostnames come from the `hostname` line inside each config. Two configs with
   the same hostname stop the script with an error.
-- The AVD configs must not be kept in a folder called `clab_configs` beside
-  the topology file, as that is where the lab copies are written.
+- The output folder must not be the folder the AVD configs are read from, or
+  the lab copies would overwrite them. The script stops with an error if it
+  is.
 
 ## tf_dedup.py
 

@@ -14,13 +14,12 @@ folder with three changes so the switch is reachable on it:
   - entry 998 in the standard ACLs ACL_SSH and ACL_HTTPS permitting the lab
     server
   - "vrf instance MGMT", if the config did not already define it
-The AVD configs themselves are never modified. Each node's startup-config
-points at its lab copy, and the addresses are also written to a hosts_clab
-file in /etc/hosts format.
+The AVD configs themselves are never modified.
 
-Run it from the folder that holds the configs so the topology file is written
-next to them; containerlab resolves startup-config paths relative to the
-topology file.
+Everything the lab needs is written into the clab_configs folder: the
+topology file, the lab copies of the configs it uses as startup-configs, and
+a hosts_clab file listing the switch addresses in /etc/hosts format. Copy
+that one folder to the lab server and deploy from inside it.
 
 Cabling is taken from the interface descriptions AVD generates, which name the
 peer switch and peer port, for example:
@@ -32,6 +31,7 @@ Only the Python standard library is used.
 Example:
     cd intended/configs
     avd_to_containerlab.py --lab-name fabric-lab --ceos-image ceos:4.32.2F
+    cd clab_configs
     sudo containerlab deploy -t fabric-lab.clab.yml
 """
 
@@ -85,8 +85,9 @@ LAB_MANAGEMENT_VRF = "MGMT"
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
 
-# Folder the lab copies of the configs are written to, next to the topology.
-LAB_CONFIGS_DIRECTORY_NAME = "clab_configs"
+# Folder everything is written to: the topology file, the lab copies of the
+# configs and the hosts file.
+DEFAULT_OUTPUT_DIRECTORY = Path("clab_configs")
 
 # Name of the hosts-format file listing each switch and its management IP.
 HOSTS_FILE_NAME = "hosts_clab"
@@ -379,8 +380,9 @@ def main():
         "--ceos-image", default="ceos:latest",
         help="cEOS container image as imported into docker/podman (default: ceos:latest)")
     argument_parser.add_argument(
-        "--topology-file", type=Path,
-        help="where to write the topology (default: ./<lab-name>.clab.yml)")
+        "--output-directory", type=Path, default=DEFAULT_OUTPUT_DIRECTORY,
+        help=f"folder to write <lab-name>.clab.yml, the lab configs and "
+             f"{HOSTS_FILE_NAME} into (default: ./{DEFAULT_OUTPUT_DIRECTORY})")
     argument_parser.add_argument(
         "--mgmt-subnet", type=ipaddress.IPv4Network,
         help=f"management range to give the switches addresses from "
@@ -392,7 +394,8 @@ def main():
              "(default: not set, containerlab uses its own; setting it adds a "
              "mgmt block to the topology)")
     arguments = argument_parser.parse_args()
-    topology_path = arguments.topology_file or Path(f"{arguments.lab_name}.clab.yml")
+    output_directory = arguments.output_directory
+    topology_path = output_directory / f"{arguments.lab_name}.clab.yml"
 
     # Step 1: read every .cfg file in the configs directory.
     descriptions_by_hostname = {}
@@ -427,15 +430,15 @@ def main():
     lab_server_ip = available_addresses[0]
     management_ip_by_hostname = dict(zip(hostnames, available_addresses[1:]))
 
-    # Step 4: write the lab copy of each config into the lab configs folder
-    # beside the topology file. The AVD configs themselves are not touched.
-    topology_directory = topology_path.resolve().parent
-    lab_configs_directory = topology_directory / LAB_CONFIGS_DIRECTORY_NAME
-    if lab_configs_directory == arguments.configs_directory.resolve():
-        print(f"error: the configs are in {lab_configs_directory}, which is where the lab copies "
-              f"are written; keep the AVD configs in a different folder", file=sys.stderr)
+    # Step 4: write the lab copy of each config into the output folder. The
+    # AVD configs themselves are not touched, so the output folder must not be
+    # the folder they are read from.
+    if output_directory.resolve() == arguments.configs_directory.resolve():
+        print(f"error: the output folder {output_directory} is the folder the AVD configs are "
+              f"read from, and they would be overwritten; choose a different "
+              f"--output-directory", file=sys.stderr)
         return 1
-    lab_configs_directory.mkdir(exist_ok=True)
+    output_directory.mkdir(parents=True, exist_ok=True)
     nodes = []
     hostnames_missing_acl = {}
     for hostname in hostnames:
@@ -445,12 +448,12 @@ def main():
         lab_config_text, missing_acl_names = build_lab_config(
             config_path.read_text(encoding="utf-8", errors="replace"),
             management_address, lab_server_ip)
-        (lab_configs_directory / config_path.name).write_text(lab_config_text, encoding="utf-8")
+        (output_directory / config_path.name).write_text(lab_config_text, encoding="utf-8")
         for acl_name in missing_acl_names:
             hostnames_missing_acl.setdefault(acl_name, []).append(hostname)
-        # containerlab resolves startup-config relative to the topology file.
-        nodes.append((hostname, f"{LAB_CONFIGS_DIRECTORY_NAME}/{config_path.name}",
-                      management_ip_by_hostname[hostname]))
+        # containerlab resolves startup-config relative to the topology file,
+        # which is in the same folder, so the file name alone is enough.
+        nodes.append((hostname, config_path.name, management_ip_by_hostname[hostname]))
     for acl_name, hostnames_without_it in sorted(hostnames_missing_acl.items()):
         warnings.append(f"{acl_name} not found, so no lab server entry was added, in: "
                         + ", ".join(hostnames_without_it))
@@ -462,7 +465,7 @@ def main():
         render_topology_yaml(arguments.lab_name, arguments.ceos_image, nodes, links,
                              management_subnet, arguments.mgmt_network, write_management_block),
         encoding="utf-8")
-    hosts_path = topology_directory / HOSTS_FILE_NAME
+    hosts_path = output_directory / HOSTS_FILE_NAME
     hosts_path.write_text(
         render_hosts_file(arguments.lab_name, management_ip_by_hostname), encoding="utf-8")
 
@@ -472,7 +475,7 @@ def main():
     print(f"links    : {len(links)}")
     print(f"mgmt     : {management_subnet}, lab server {lab_server_ip}, switches "
           f"{management_ip_by_hostname[hostnames[0]]} - {management_ip_by_hostname[hostnames[-1]]}")
-    print(f"configs  : {lab_configs_directory}")
+    print(f"configs  : {output_directory}/*.cfg")
     print(f"hosts    : {hosts_path}")
     print(f"topology : {topology_path}")
     linked_hostnames = {port[0] for link in links for port in link}
