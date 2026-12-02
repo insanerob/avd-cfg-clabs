@@ -14,7 +14,8 @@ folder with three changes so the switch is reachable on it:
   - entry 998 in the standard ACLs ACL_SSH and ACL_HTTPS permitting the lab
     server
   - "vrf instance MGMT", if the config did not already define it
-The AVD configs themselves are never modified.
+It also sets the CLI prompt to LAB_<hostname>, so a lab session cannot be
+mistaken for a real switch. The AVD configs themselves are never modified.
 
 Everything the lab needs is written into the clab_configs folder: the
 topology file, the lab copies of the configs it uses as startup-configs, and
@@ -81,6 +82,12 @@ DEFAULT_MANAGEMENT_SUBNET = ipaddress.IPv4Network("172.20.20.0/24")
 # The management port a cEOS container has (its eth0), and the VRF it goes in.
 LAB_MANAGEMENT_INTERFACE = "Management0"
 LAB_MANAGEMENT_VRF = "MGMT"
+
+# The CLI prompt lab switches show, so a lab session cannot be mistaken for
+# a real switch: LAB_dc1-leaf1a#. The % codes are filled in by EOS: %H is the
+# hostname, %R the redundancy state, %v the routing-context VRF and %P the
+# mode ending such as "#" or "(config)#". EOS's own default is "%H%R%v%P".
+LAB_PROMPT = "LAB_%H%R%v%P"
 
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
@@ -214,13 +221,15 @@ def is_top_level_line(config_line):
 #     e.g. IPv4Interface("172.20.20.2/24")
 #   lab_server_ip: the lab server's address on the management network
 #
-# Three changes are made:
+# Four changes are made:
 #   1. ACL_SSH and ACL_HTTPS each get an entry 998 permitting the lab server,
 #      so SSH and eAPI work from it. An existing entry 998 is replaced.
 #   2. "vrf instance MGMT" is added if the config does not define it.
 #   3. "interface Management0" is added in VRF MGMT with the lab address,
 #      replacing any Management0 stanza already there. Other management
 #      ports (Management1 and so on) are left exactly as they are.
+#   4. The CLI prompt is set to LAB_<hostname>, replacing any "prompt" line
+#      already there. The hostname itself is not changed.
 def build_lab_config(config_text, management_address, lab_server_ip):
     lab_lines = []
     acl_names_found = set()
@@ -252,6 +261,8 @@ def build_lab_config(config_text, management_address, lab_server_ip):
                 config_line.strip() == f"interface {LAB_MANAGEMENT_INTERFACE}")
             if inside_old_lab_interface:
                 continue                 # dropped; a fresh stanza is added below
+            if config_line.startswith("prompt "):
+                continue                 # dropped; the lab prompt is added below
         else:
             if inside_old_lab_interface:
                 continue
@@ -264,9 +275,10 @@ def build_lab_config(config_text, management_address, lab_server_ip):
     if current_acl_is_standard is not None:
         lab_lines.append(lab_server_acl_entry(current_acl_is_standard))
 
-    # The management stanza goes at the very end of the config, just before
-    # the closing "end" line, so the VRF it uses is always defined first.
-    management_lines = []
+    # The prompt and the management stanza go at the very end of the config,
+    # just before the closing "end" line, so the VRF the stanza uses is always
+    # defined first.
+    management_lines = [f"prompt {LAB_PROMPT}", "!"]
     if not vrf_is_defined:
         management_lines += [f"vrf instance {LAB_MANAGEMENT_VRF}", "!"]
     management_lines += [

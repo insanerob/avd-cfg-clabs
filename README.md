@@ -153,8 +153,8 @@ or `Management1/1`, and a cEOS container only has `Management0`.
 
 ### What changes in the lab copy of a config
 
-Each `.cfg` file in `clab_configs` is the AVD config with these changes, which make
-the switch reachable from the lab server:
+Each `.cfg` file in `clab_configs` is the AVD config with these changes. The
+first three make the switch reachable from the lab server:
 
 1. An `interface Management0` stanza is added at the end, in VRF `MGMT`, with
    the switch's lab address. A `Management0` stanza already in the config is
@@ -180,6 +180,17 @@ the switch reachable from the lab server:
 
    If one of these ACLs is written as an extended ACL, the entry is
    `998 permit ip host 172.20.20.1 any`.
+
+4. The CLI prompt is set to `LAB_<hostname>`, so a lab session cannot be
+   mistaken for a real switch. Only the prompt changes; the hostname is left
+   alone, so LLDP, BGP and the interface descriptions still match the real
+   fabric. A `prompt` line already in the config is replaced.
+
+   ```
+   prompt LAB_%H%R%v%P
+   ```
+
+   which shows as `LAB_dc1-leaf1a#` and `LAB_dc1-leaf1a(config)#`.
 
 ### Using the hosts file
 
