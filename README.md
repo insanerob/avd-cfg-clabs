@@ -203,6 +203,11 @@ first three make the switch reachable from the lab server:
       shutdown
    ```
 
+6. The SNMP configuration is removed: every line starting `snmp-server` (or
+   `no snmp-server`) is left out, since nothing in the lab polls the switches
+   or receives traps. An ACL that SNMP used, such as `ACL_SNMP`, is left in
+   place; it does nothing on its own.
+
 ### Using the hosts file
 
 To reach the switches by name from the lab server, add the entries to

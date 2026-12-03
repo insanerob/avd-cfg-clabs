@@ -16,8 +16,8 @@ folder with three changes so the switch is reachable on it:
   - "vrf instance MGMT", if the config did not already define it
 It also sets the CLI prompt to LAB_<hostname>, so a lab session cannot be
 mistaken for a real switch, and shuts down the TerminAttr daemon, which has no
-CloudVision to talk to in the lab. The AVD configs themselves are never
-modified.
+CloudVision to talk to in the lab, and removes the SNMP configuration, which
+the lab does not need. The AVD configs themselves are never modified.
 
 Everything the lab needs is written into the clab_configs folder: the
 topology file, the lab copies of the configs it uses as startup-configs, and
@@ -95,6 +95,11 @@ LAB_PROMPT = "LAB_%H%R%v%P"
 # CloudVision, so the daemon would only use memory and CPU retrying the
 # connection; the lab configs shut it down.
 LAB_SHUTDOWN_DAEMON_STANZA = "daemon TerminAttr"
+
+# Start of every SNMP configuration line ("snmp-server community ...",
+# "snmp-server host ...", "no snmp-server vrf default" and so on). The lab has
+# nothing polling it or receiving traps, so the lab configs leave SNMP out.
+SNMP_LINE_PREFIXES = ("snmp-server ", "no snmp-server ")
 
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
@@ -228,7 +233,7 @@ def is_top_level_line(config_line):
 #     e.g. IPv4Interface("172.20.20.2/24")
 #   lab_server_ip: the lab server's address on the management network
 #
-# Five changes are made:
+# Six changes are made:
 #   1. ACL_SSH and ACL_HTTPS each get an entry 998 permitting the lab server,
 #      so SSH and eAPI work from it. An existing entry 998 is replaced.
 #   2. "vrf instance MGMT" is added if the config does not define it.
@@ -239,6 +244,7 @@ def is_top_level_line(config_line):
 #      already there. The hostname itself is not changed.
 #   5. "no shutdown" under "daemon TerminAttr" becomes "shutdown", so the
 #      daemon does not run in the lab.
+#   6. Every "snmp-server" line is removed, so SNMP is not configured.
 def build_lab_config(config_text, management_address, lab_server_ip):
     lab_lines = []
     acl_names_found = set()
@@ -246,6 +252,7 @@ def build_lab_config(config_text, management_address, lab_server_ip):
     current_acl_is_standard = None       # None when not inside one of the ACLs
     inside_old_lab_interface = False
     inside_shutdown_daemon = False
+    just_removed_snmp_line = False
     acl_entry_prefix = re.compile(rf"^\s+{LAB_SERVER_ACL_SEQUENCE}\s")
 
     # The ACL entry for the lab server, in the syntax the ACL type needs.
@@ -275,6 +282,15 @@ def build_lab_config(config_text, management_address, lab_server_ip):
                 continue                 # dropped; a fresh stanza is added below
             if config_line.startswith("prompt "):
                 continue                 # dropped; the lab prompt is added below
+            if config_line.startswith(SNMP_LINE_PREFIXES):
+                just_removed_snmp_line = True
+                continue                 # dropped; the lab has no SNMP
+            # Removing the SNMP lines leaves the "!" separator that followed
+            # them next to the one before them; keep only one.
+            if just_removed_snmp_line:
+                just_removed_snmp_line = False
+                if config_line.strip() == "!" and lab_lines and lab_lines[-1].strip() == "!":
+                    continue
         else:
             if inside_old_lab_interface:
                 continue
