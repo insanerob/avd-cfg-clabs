@@ -192,6 +192,17 @@ first three make the switch reachable from the lab server:
 
    which shows as `LAB_dc1-leaf1a#` and `LAB_dc1-leaf1a(config)#`.
 
+5. The TerminAttr daemon is shut down: `no shutdown` under `daemon TerminAttr`
+   becomes `shutdown`. The lab has no CloudVision for it to stream to, so it
+   would only use memory and CPU retrying the connection. The rest of the
+   stanza is left as it is, and other daemons are not touched.
+
+   ```
+   daemon TerminAttr
+      exec /usr/bin/TerminAttr -cvaddr=...
+      shutdown
+   ```
+
 ### Using the hosts file
 
 To reach the switches by name from the lab server, add the entries to

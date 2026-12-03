@@ -15,7 +15,9 @@ folder with three changes so the switch is reachable on it:
     server
   - "vrf instance MGMT", if the config did not already define it
 It also sets the CLI prompt to LAB_<hostname>, so a lab session cannot be
-mistaken for a real switch. The AVD configs themselves are never modified.
+mistaken for a real switch, and shuts down the TerminAttr daemon, which has no
+CloudVision to talk to in the lab. The AVD configs themselves are never
+modified.
 
 Everything the lab needs is written into the clab_configs folder: the
 topology file, the lab copies of the configs it uses as startup-configs, and
@@ -88,6 +90,11 @@ LAB_MANAGEMENT_VRF = "MGMT"
 # hostname, %R the redundancy state, %v the routing-context VRF and %P the
 # mode ending such as "#" or "(config)#". EOS's own default is "%H%R%v%P".
 LAB_PROMPT = "LAB_%H%R%v%P"
+
+# The daemon that streams switch state to CloudVision. The lab has no
+# CloudVision, so the daemon would only use memory and CPU retrying the
+# connection; the lab configs shut it down.
+LAB_SHUTDOWN_DAEMON_STANZA = "daemon TerminAttr"
 
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
@@ -221,7 +228,7 @@ def is_top_level_line(config_line):
 #     e.g. IPv4Interface("172.20.20.2/24")
 #   lab_server_ip: the lab server's address on the management network
 #
-# Four changes are made:
+# Five changes are made:
 #   1. ACL_SSH and ACL_HTTPS each get an entry 998 permitting the lab server,
 #      so SSH and eAPI work from it. An existing entry 998 is replaced.
 #   2. "vrf instance MGMT" is added if the config does not define it.
@@ -230,12 +237,15 @@ def is_top_level_line(config_line):
 #      ports (Management1 and so on) are left exactly as they are.
 #   4. The CLI prompt is set to LAB_<hostname>, replacing any "prompt" line
 #      already there. The hostname itself is not changed.
+#   5. "no shutdown" under "daemon TerminAttr" becomes "shutdown", so the
+#      daemon does not run in the lab.
 def build_lab_config(config_text, management_address, lab_server_ip):
     lab_lines = []
     acl_names_found = set()
     vrf_is_defined = False
     current_acl_is_standard = None       # None when not inside one of the ACLs
     inside_old_lab_interface = False
+    inside_shutdown_daemon = False
     acl_entry_prefix = re.compile(rf"^\s+{LAB_SERVER_ACL_SEQUENCE}\s")
 
     # The ACL entry for the lab server, in the syntax the ACL type needs.
@@ -259,6 +269,8 @@ def build_lab_config(config_text, management_address, lab_server_ip):
                 vrf_is_defined = True
             inside_old_lab_interface = (
                 config_line.strip() == f"interface {LAB_MANAGEMENT_INTERFACE}")
+            inside_shutdown_daemon = (
+                config_line.strip() == LAB_SHUTDOWN_DAEMON_STANZA)
             if inside_old_lab_interface:
                 continue                 # dropped; a fresh stanza is added below
             if config_line.startswith("prompt "):
@@ -269,6 +281,9 @@ def build_lab_config(config_text, management_address, lab_server_ip):
             # An entry already using our sequence number is replaced.
             if current_acl_is_standard is not None and acl_entry_prefix.match(config_line):
                 continue
+            # The daemon is left configured but switched off.
+            if inside_shutdown_daemon and config_line.strip() == "no shutdown":
+                config_line = config_line.replace("no shutdown", "shutdown")
         lab_lines.append(config_line)
 
     # The config ended while still inside one of the ACLs.
