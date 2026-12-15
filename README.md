@@ -225,6 +225,19 @@ first three make the switch reachable from the lab server:
          no shutdown
    ```
 
+8. An SSL profile on eAPI's `protocol https` line is removed. The profile's
+   certificate files exist on the real switches but not in the lab, and
+   without them the HTTPS server never finishes starting (`show management
+   api http-commands` reports "no server certificate configured"). With the
+   profile removed, eAPI uses its built-in self-signed certificate.
+
+   ```
+   protocol https ssl profile eAPI_SSL_Profile     becomes     protocol https
+   ```
+
+   The profile's own definition under `management security`, and SSL
+   profiles used by other services such as gNMI, are left as they are.
+
 ### Using the hosts file
 
 To reach the switches by name from the lab server, add the entries to

@@ -103,6 +103,16 @@ LAB_SHUTDOWN_DAEMON_STANZA = "daemon TerminAttr"
 # nothing polling it or receiving traps, so the lab configs leave SNMP out.
 SNMP_LINE_PREFIXES = ("snmp-server ", "no snmp-server ")
 
+# The config section for eAPI, the HTTPS interface ANTA and Ansible use.
+EAPI_STANZA = "management api http-commands"
+
+# An eAPI "protocol https" line that names an SSL profile, for example
+# "   protocol https ssl profile eAPI_SSL_Profile". The profile's certificate
+# files exist on the real switches but not in the lab, and without them the
+# HTTPS server never finishes starting. The lab configs drop the profile, so
+# eAPI uses its built-in self-signed certificate.
+EAPI_SSL_PROFILE_LINE_PATTERN = re.compile(r"^(?P<indent>\s+)protocol https ssl profile \S+\s*$")
+
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
 
@@ -235,7 +245,7 @@ def is_top_level_line(config_line):
 #     e.g. IPv4Interface("172.20.20.2/24")
 #   lab_server_ip: the lab server's address on the management network
 #
-# Seven changes are made:
+# Eight changes are made:
 #   1. ACL_SSH and ACL_HTTPS each get an entry 998 permitting the lab server,
 #      so SSH and eAPI work from it. An existing entry 998 is replaced.
 #   2. "vrf instance MGMT" is added if the config does not define it.
@@ -251,6 +261,8 @@ def is_top_level_line(config_line):
 #      end of the config, where EOS merges them into any "management api
 #      http-commands" section already there, so settings AVD wrote in it
 #      (such as the ACL) are kept.
+#   8. An SSL profile on eAPI's "protocol https" line is removed, because the
+#      profile's certificate files are not present in the lab.
 def build_lab_config(config_text, management_address, lab_server_ip):
     lab_lines = []
     acl_names_found = set()
@@ -258,6 +270,7 @@ def build_lab_config(config_text, management_address, lab_server_ip):
     current_acl_is_standard = None       # None when not inside one of the ACLs
     inside_old_lab_interface = False
     inside_shutdown_daemon = False
+    inside_eapi_stanza = False
     just_removed_snmp_line = False
     acl_entry_prefix = re.compile(rf"^\s+{LAB_SERVER_ACL_SEQUENCE}\s")
 
@@ -284,6 +297,7 @@ def build_lab_config(config_text, management_address, lab_server_ip):
                 config_line.strip() == f"interface {LAB_MANAGEMENT_INTERFACE}")
             inside_shutdown_daemon = (
                 config_line.strip() == LAB_SHUTDOWN_DAEMON_STANZA)
+            inside_eapi_stanza = config_line.strip() == EAPI_STANZA
             if inside_old_lab_interface:
                 continue                 # dropped; a fresh stanza is added below
             if config_line.startswith("prompt "):
@@ -306,6 +320,11 @@ def build_lab_config(config_text, management_address, lab_server_ip):
             # The daemon is left configured but switched off.
             if inside_shutdown_daemon and config_line.strip() == "no shutdown":
                 config_line = config_line.replace("no shutdown", "shutdown")
+            # eAPI keeps HTTPS but loses the SSL profile it cannot load.
+            if inside_eapi_stanza:
+                ssl_profile_match = EAPI_SSL_PROFILE_LINE_PATTERN.match(config_line)
+                if ssl_profile_match:
+                    config_line = f"{ssl_profile_match.group('indent')}protocol https"
         lab_lines.append(config_line)
 
     # The config ended while still inside one of the ACLs.
