@@ -35,7 +35,8 @@ folder above this one.
 
 ## Part 1: install ANTA on the lab server (once)
 
-These steps assume the lab server already runs containerlab labs from
+These steps are for Red Hat Enterprise Linux 9. They assume the lab server
+already runs containerlab labs from
 `/opt/labs/fabric-lab`, and that a service account (`svc_labs` here) logs in
 by SSH key from the dev agent and can run `sudo containerlab`.
 
@@ -52,29 +53,45 @@ touch the server's system Python packages.
    Test names and inputs change between releases, and a catalog from a
    different version may fail to load.
 
-2. **Check Python on the lab server.** ANTA needs a recent Python 3 (3.9 or
-   later for ANTA 1.x; check the release notes for your version) and the
-   `venv` module:
+2. **Check Python on the lab server.** Red Hat Enterprise Linux 9 ships with
+   Python 3.9, which is what these steps use:
 
    ```
-   python3 --version
-   sudo apt install python3-venv        # Debian/Ubuntu, if venv is missing
+   cat /etc/redhat-release
+   python3.9 --version
    ```
+
+   Nothing else needs installing for it: on Red Hat the `venv` module is part
+   of the Python package, and the virtual environment gets its own copy of
+   `pip`. A plain `pip` command at the shell prompt is not needed and may not
+   exist.
+
+   Leave the system Python as it is. `dnf` and other Red Hat tools depend on
+   it, so do not replace it or change what `python3` points to.
 
 3. **Create the virtual environment and install ANTA**, as an admin:
 
    ```
-   sudo python3 -m venv /opt/labs/anta-venv
+   sudo python3.9 -m venv /opt/labs/anta-venv
    sudo /opt/labs/anta-venv/bin/pip install --upgrade pip
    sudo /opt/labs/anta-venv/bin/pip install "anta[cli]==<version>"
    ```
 
-   `[cli]` adds the `anta` command; without it only the Python library is
-   installed.
+   `[cli]` adds the `anta` command. On old ANTA releases the command is part
+   of the base package and `pip` warns that the extra does not exist; that
+   warning is harmless.
 
-   If the server has no internet access, download the packages on a machine
-   that has (same OS and Python version), copy the folder over and install
-   from it:
+   If something goes wrong:
+
+   | Problem | Fix |
+   |---|---|
+   | `venv` fails with an `ensurepip` error, or `/opt/labs/anta-venv/bin/pip` is missing | `sudo dnf install python3-pip`, delete `/opt/labs/anta-venv`, and run the `venv` command again |
+   | `pip install` says the ANTA version needs a newer Python (`Requires-Python`) | Install one alongside the system Python with `sudo dnf install python3.11 python3.11-pip`, delete `/opt/labs/anta-venv`, and repeat this step with `python3.11` in place of `python3.9` |
+   | `pip install` fails with connection errors | The server cannot reach PyPI. Use your internal mirror (`pip install --index-url <mirror-url> ...`) or the offline install below |
+
+   **Offline install.** On a machine with internet access that runs the same
+   Red Hat release and Python version, download the packages, copy the folder
+   over and install from it:
 
    ```
    pip download "anta[cli]==<version>" -d anta-packages
