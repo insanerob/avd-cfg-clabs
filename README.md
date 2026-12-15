@@ -11,6 +11,7 @@ All scripts need only Python 3 and the standard library. Run any of them with
 | Script | What it does |
 |---|---|
 | `avd_to_containerlab.py` | Builds a containerlab cEOS topology from AVD switch configs |
+| [`anta/`](anta/README.md) | Workflow and scripts for running AVD's ANTA tests against that lab |
 | `tf_dedup.py` | Removes duplicate top-level blocks from a Terraform file |
 | `panos_v1_to_v2.py` | Converts PAN-OS Terraform code from provider v1.x to v2.x |
 | `panos_v2_to_v1.py` | Converts PAN-OS Terraform code from provider v2 back to v1.x |
