@@ -209,6 +209,22 @@ first three make the switch reachable from the lab server:
    or receives traps. An ACL that SNMP used, such as `ACL_SNMP`, is left in
    place; it does nothing on its own.
 
+7. eAPI is switched on over HTTPS in VRF `MGMT`, so tools such as ANTA and
+   Ansible can reach the switch from the lab server. Without it the switch
+   refuses HTTPS connections on its lab address. The lines are added at the
+   end of the config, where EOS merges them into any `management api
+   http-commands` section already there, so settings AVD wrote in it (such as
+   the ACL) are kept.
+
+   ```
+   management api http-commands
+      protocol https
+      no shutdown
+      !
+      vrf MGMT
+         no shutdown
+   ```
+
 ### Using the hosts file
 
 To reach the switches by name from the lab server, add the entries to

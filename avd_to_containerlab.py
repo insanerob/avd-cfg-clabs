@@ -8,12 +8,14 @@ per switch and one link per cable.
 The lab uses containerlab's default management network (172.20.20.0/24, with
 the lab server on 172.20.20.1). Each switch is given the next free address in
 that range, and a lab copy of its config is written to the clab_configs
-folder with three changes so the switch is reachable on it:
+folder with four changes so the switch is reachable on it:
   - an "interface Management0" in VRF MGMT with that address (Management0 is
     the management port cEOS has in containerlab)
   - entry 998 in the standard ACLs ACL_SSH and ACL_HTTPS permitting the lab
     server
   - "vrf instance MGMT", if the config did not already define it
+  - eAPI ("management api http-commands") enabled over HTTPS in VRF MGMT, so
+    tools such as ANTA and Ansible can reach the switch from the lab server
 It also sets the CLI prompt to LAB_<hostname>, so a lab session cannot be
 mistaken for a real switch, and shuts down the TerminAttr daemon, which has no
 CloudVision to talk to in the lab, and removes the SNMP configuration, which
@@ -233,7 +235,7 @@ def is_top_level_line(config_line):
 #     e.g. IPv4Interface("172.20.20.2/24")
 #   lab_server_ip: the lab server's address on the management network
 #
-# Six changes are made:
+# Seven changes are made:
 #   1. ACL_SSH and ACL_HTTPS each get an entry 998 permitting the lab server,
 #      so SSH and eAPI work from it. An existing entry 998 is replaced.
 #   2. "vrf instance MGMT" is added if the config does not define it.
@@ -245,6 +247,10 @@ def is_top_level_line(config_line):
 #   5. "no shutdown" under "daemon TerminAttr" becomes "shutdown", so the
 #      daemon does not run in the lab.
 #   6. Every "snmp-server" line is removed, so SNMP is not configured.
+#   7. eAPI is switched on over HTTPS in VRF MGMT. The lines are added at the
+#      end of the config, where EOS merges them into any "management api
+#      http-commands" section already there, so settings AVD wrote in it
+#      (such as the ACL) are kept.
 def build_lab_config(config_text, management_address, lab_server_ip):
     lab_lines = []
     acl_names_found = set()
@@ -317,6 +323,15 @@ def build_lab_config(config_text, management_address, lab_server_ip):
         "   description CONTAINERLAB_MANAGEMENT",
         f"   vrf {LAB_MANAGEMENT_VRF}",
         f"   ip address {management_address}",
+        "!",
+        # eAPI, the HTTPS interface ANTA and Ansible use, has to be enabled in
+        # the same VRF as the management port or it refuses connections.
+        "management api http-commands",
+        "   protocol https",
+        "   no shutdown",
+        "   !",
+        f"   vrf {LAB_MANAGEMENT_VRF}",
+        "      no shutdown",
         "!",
     ]
     end_line_positions = [
