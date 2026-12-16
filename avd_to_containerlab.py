@@ -629,10 +629,20 @@ def main():
     print(f"links    : {len(links)}")
     print(f"mgmt     : {management_subnet}, lab server {lab_server_ip}, switches "
           f"{management_ip_by_hostname[hostnames[0]]} - {management_ip_by_hostname[hostnames[-1]]}")
-    cores_description = f"cores {arguments.cpu_set}" if arguments.cpu_set else "every core"
-    limit_description = (
-        f"at most {arguments.cpu_limit:g} per switch" if arguments.cpu_limit else "no limit per switch")
-    print(f"cpu      : {cores_description} of the lab server, {limit_description}")
+    # State the CPU settings written to the topology file, and the option
+    # that changes each, so a default that does not suit the lab server is
+    # noticed here and not when the deploy fails.
+    if arguments.cpu_set:
+        print(f"cores    : switches run on lab server cores {arguments.cpu_set} "
+              f"(change with --cpu-set)")
+    else:
+        print("cores    : switches run on every lab server core (change with --cpu-set)")
+    if arguments.cpu_limit:
+        print(f"cpu limit: each switch may use at most {arguments.cpu_limit:g} cores "
+              f"(change with --cpu-limit)")
+    else:
+        print("cpu limit: none, each switch may use as much CPU as it wants "
+              "(change with --cpu-limit)")
     print(f"configs  : {output_directory}/*.cfg")
     print(f"hosts    : {hosts_path}")
     print(f"topology : {topology_path}")

@@ -305,6 +305,14 @@ To let the switches use every core, pass `--cpu-set all`.
 real lab: `Management0` was up but the switch had no route to the management
 network. Reserve the highest-numbered cores, as the default does.
 
+The script states both settings every time it runs, with the option that
+changes each:
+
+```
+cores    : switches run on lab server cores 0-45 (change with --cpu-set)
+cpu limit: each switch may use at most 2 cores (change with --cpu-limit)
+```
+
 Both are written under `kinds.ceos` in the topology file, so they apply to
 every switch:
 
