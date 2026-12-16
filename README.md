@@ -85,7 +85,7 @@ startup-configs again.
 | `--output-directory` | `./clab_configs` | Folder the topology file, lab configs and `hosts_clab` are written to |
 | `--mgmt-subnet` | `172.20.20.0/24` | Management range the switches get addresses from |
 | `--mgmt-network` | not set | Docker network name for the lab management network |
-| `--cpu-set` | `1-47` | Lab server cores the switches may run on; `all` means every core |
+| `--cpu-set` | every core | Lab server cores the switches may run on, for example `0-45` |
 | `--cpu-limit` | `2` | Most CPU one switch may use, in cores; `0` means no limit |
 
 ### Example output
@@ -101,7 +101,6 @@ topology:
   kinds:
     ceos:
       image: "ceos:4.32.2F"
-      cpu-set: "1-47"
       cpu: 2
 
   nodes:
@@ -285,22 +284,24 @@ avd_to_containerlab.py --cpu-limit 4
 avd_to_containerlab.py --cpu-limit 0
 ```
 
-**Cores reserved for the server.** The switches are kept off core 0 by
-default, so the server itself (SSH, Docker, containerlab) always has one core
-they cannot take.
+**Cores reserved for the server.** `--cpu-set` keeps the switches on the
+cores you list, so the rest stay free for the server itself (SSH, Docker,
+containerlab). It is not set by default; the switches use every core.
 
-The default range, `1-47`, is for a 48-core lab server. **If your lab server
-has a different number of cores, set the range yourself**, because Docker
-refuses to start a container that asks for a core the server does not have.
-`nproc` on the lab server gives the count; the last core number is one less.
-For a 16-core server, reserving core 0:
+**Keep core 0 in the list.** With the switches kept off core 0
+(`--cpu-set 1-47`), cEOS came up without a working management address on a
+real lab: `Management0` was up but the switch had no route to the management
+network. Reserve the highest-numbered cores instead. On a 48-core server,
+this keeps cores 46 and 47 free:
 
 ```
-avd_to_containerlab.py --cpu-set 1-15
+avd_to_containerlab.py --cpu-set 0-45
 ```
 
-To reserve more cores, start the range higher (`--cpu-set 4-47` keeps cores
-0 to 3 free). To let the switches use every core, pass `--cpu-set all`.
+That form has not been tested on a real lab yet, so check the switches are
+reachable after the first deploy with it. The range must fit the lab server:
+Docker refuses to start a container that asks for a core the server does not
+have. `nproc` on the lab server gives the count.
 
 Both are written under `kinds.ceos` in the topology file, so they apply to
 every switch:
@@ -310,7 +311,7 @@ topology:
   kinds:
     ceos:
       image: "ceos:4.32.2F"
-      cpu-set: "1-47"
+      cpu-set: "0-45"
       cpu: 2
 ```
 
