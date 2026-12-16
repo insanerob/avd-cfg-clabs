@@ -397,8 +397,14 @@ def eos_interface_to_container_interface(eos_interface_name):
 #   write_management_block: False leaves the mgmt block out, so containerlab
 #     uses its default network; True writes one (a non-default range or name
 #     was asked for on the command line).
+#
+#   cpu_set: the server cores the switches may run on, e.g. "4-47", or None
+#     to let them use every core
+#   cpu_limit: the most CPU one switch may use, in cores, e.g. 2, or None for
+#     no limit
 def render_topology_yaml(lab_name, ceos_image, nodes, links, management_subnet,
-                         management_network, write_management_block):
+                         management_network, write_management_block,
+                         cpu_set=None, cpu_limit=None):
     lab_server_ip = next(management_subnet.hosts())
     range_description = "set below" if write_management_block else "containerlab default"
     yaml_lines = [
@@ -418,9 +424,15 @@ def render_topology_yaml(lab_name, ceos_image, nodes, links, management_subnet,
         "  kinds:",
         "    ceos:",
         f'      image: "{ceos_image}"',
-        "",
-        "  nodes:",
     ]
+    # Both settings apply to every cEOS node. They stop the switches, which
+    # all boot at once, from taking every core and making the server
+    # unresponsive.
+    if cpu_set:
+        yaml_lines.append(f'      cpu-set: "{cpu_set}"')
+    if cpu_limit:
+        yaml_lines.append(f"      cpu: {cpu_limit:g}")
+    yaml_lines += ["", "  nodes:"]
     for hostname, startup_config, management_ipv4 in nodes:
         yaml_lines += [
             f'    "{hostname}":',
@@ -441,6 +453,29 @@ def render_topology_yaml(lab_name, ceos_image, nodes, links, management_subnet,
 # --------------------------------------------------------------------------
 # Command line
 # --------------------------------------------------------------------------
+
+# Check a --cpu-set value: a comma-separated list of core numbers and ranges,
+# such as "4-47" or "0,2,8-15". Returns it unchanged, or raises the error
+# argparse turns into a usage message.
+def cpu_set_argument(text):
+    if not re.fullmatch(r"\d+(-\d+)?(,\d+(-\d+)?)*", text):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a list of cores; use a form such as 4-47 or 0,2,8-15")
+    return text
+
+
+# Check a --cpu-limit value: a number of cores greater than zero, such as 2
+# or 1.5.
+def cpu_limit_argument(text):
+    try:
+        cpu_limit = float(text)
+    except ValueError:
+        cpu_limit = 0
+    if cpu_limit <= 0:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a number of cores greater than zero; use a form such as 2 or 1.5")
+    return cpu_limit
+
 
 # Read the configs, work out the cabling, write the lab configs, the topology
 # file and the hosts file, and print a short summary. Returns the process exit code (0 = success).
@@ -470,6 +505,15 @@ def main():
         help="Docker network name for the lab management network "
              "(default: not set, containerlab uses its own; setting it adds a "
              "mgmt block to the topology)")
+    argument_parser.add_argument(
+        "--cpu-set", type=cpu_set_argument,
+        help="server cores the switches may run on, for example 4-47 to keep "
+             "cores 0-3 free for the server itself (default: not set, the "
+             "switches use every core)")
+    argument_parser.add_argument(
+        "--cpu-limit", type=cpu_limit_argument,
+        help="most CPU one switch may use, in cores, for example 2 "
+             "(default: not set, no limit)")
     arguments = argument_parser.parse_args()
     output_directory = arguments.output_directory
     topology_path = output_directory / f"{arguments.lab_name}.clab.yml"
@@ -540,7 +584,8 @@ def main():
     write_management_block = bool(arguments.mgmt_subnet or arguments.mgmt_network)
     topology_path.write_text(
         render_topology_yaml(arguments.lab_name, arguments.ceos_image, nodes, links,
-                             management_subnet, arguments.mgmt_network, write_management_block),
+                             management_subnet, arguments.mgmt_network, write_management_block,
+                             cpu_set=arguments.cpu_set, cpu_limit=arguments.cpu_limit),
         encoding="utf-8")
     hosts_path = output_directory / HOSTS_FILE_NAME
     hosts_path.write_text(
