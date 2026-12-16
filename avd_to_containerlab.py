@@ -359,6 +359,9 @@ def build_lab_config(config_text, management_address, lab_server_ip):
         "   description CONTAINERLAB_MANAGEMENT",
         f"   vrf {LAB_MANAGEMENT_VRF}",
         f"   ip address {management_address}",
+        # EOS interfaces are enabled unless told otherwise, so this is the
+        # default; it is stated so the port is certain to come up.
+        "   no shutdown",
         "!",
         # eAPI, the HTTPS interface ANTA and Ansible use, has to be enabled in
         # the same VRF as the management port or it refuses connections.

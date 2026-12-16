@@ -170,6 +170,7 @@ first three make the switch reachable from the lab server:
       description CONTAINERLAB_MANAGEMENT
       vrf MGMT
       ip address 172.20.20.2/24
+      no shutdown
    ```
 
 2. `vrf instance MGMT` is added if the config does not define it.
