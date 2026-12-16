@@ -135,6 +135,13 @@ DEFAULT_CPU_SET = "0-45"
 # every core.
 CPU_SET_ALL_CORES = "all"
 
+# How long after one switch starts the next one is started unless
+# --startup-stagger says otherwise, in seconds. The CPU limit and the reserved
+# cores bound what the switches can take, but with a large lab every switch
+# booting at the same moment still left the lab server unresponsive. Starting
+# them one at a time spreads the boot load out.
+DEFAULT_STARTUP_STAGGER_SECONDS = 15
+
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
 
@@ -427,9 +434,11 @@ def eos_interface_to_container_interface(eos_interface_name):
 #     to let them use every core
 #   cpu_limit: the most CPU one switch may use, in cores, e.g. 2; None or 0
 #     for no limit
+#   startup_stagger_seconds: how long after one switch starts the next one is
+#     started, in the order of nodes; 0 starts them all at once
 def render_topology_yaml(lab_name, ceos_image, nodes, links, management_subnet,
                          management_network, write_management_block,
-                         cpu_set=None, cpu_limit=None):
+                         cpu_set=None, cpu_limit=None, startup_stagger_seconds=0):
     lab_server_ip = next(management_subnet.hosts())
     range_description = "set below" if write_management_block else "containerlab default"
     yaml_lines = [
@@ -458,13 +467,19 @@ def render_topology_yaml(lab_name, ceos_image, nodes, links, management_subnet,
     if cpu_limit:
         yaml_lines.append(f"      cpu: {cpu_limit:g}")
     yaml_lines += ["", "  nodes:"]
-    for hostname, startup_config, management_ipv4 in nodes:
+    for node_number, (hostname, startup_config, management_ipv4) in enumerate(nodes):
         yaml_lines += [
             f'    "{hostname}":',
             "      kind: ceos",
             f'      startup-config: "{startup_config}"',
             f'      mgmt-ipv4: "{management_ipv4}"',
         ]
+        # containerlab waits this many seconds before it starts the node. The
+        # first switch has no delay, and each one after it waits one stagger
+        # longer than the one before.
+        startup_delay_seconds = node_number * startup_stagger_seconds
+        if startup_delay_seconds:
+            yaml_lines.append(f"      startup-delay: {startup_delay_seconds}")
 
     yaml_lines += ["", "  links:" if links else "  links: []"]
     for (first_hostname, first_interface), (second_hostname, second_interface) in links:
@@ -504,6 +519,28 @@ def cpu_limit_argument(text):
         raise argparse.ArgumentTypeError(
             f"{text!r} is not a number of cores; use a form such as 2 or 1.5, or 0 for no limit")
     return cpu_limit
+
+
+# Check a --startup-stagger value: a whole number of seconds, or 0 to start
+# every switch at once.
+def startup_stagger_argument(text):
+    if not text.isdigit():
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a whole number of seconds; use a form such as 15, "
+            f"or 0 to start every switch at once")
+    return int(text)
+
+
+# Describe a number of seconds the way a person would say it: "45s", "4m 45s",
+# "1h 2m".
+def describe_duration(total_seconds):
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m {seconds}s" if seconds else f"{minutes}m"
+    return f"{seconds}s"
 
 
 # Read the configs, work out the cabling, write the lab configs, the topology
@@ -546,6 +583,12 @@ def main():
         "--cpu-limit", type=cpu_limit_argument, default=DEFAULT_CPU_LIMIT,
         help=f"most CPU one switch may use, in cores; 0 means no limit "
              f"(default: {DEFAULT_CPU_LIMIT})")
+    argument_parser.add_argument(
+        "--startup-stagger", type=startup_stagger_argument,
+        default=DEFAULT_STARTUP_STAGGER_SECONDS, metavar="SECONDS",
+        help=f"seconds between one switch starting and the next, so they do "
+             f"not all boot at once; 0 starts them all together "
+             f"(default: {DEFAULT_STARTUP_STAGGER_SECONDS})")
     arguments = argument_parser.parse_args()
     output_directory = arguments.output_directory
     topology_path = output_directory / f"{arguments.lab_name}.clab.yml"
@@ -617,7 +660,8 @@ def main():
     topology_path.write_text(
         render_topology_yaml(arguments.lab_name, arguments.ceos_image, nodes, links,
                              management_subnet, arguments.mgmt_network, write_management_block,
-                             cpu_set=arguments.cpu_set, cpu_limit=arguments.cpu_limit),
+                             cpu_set=arguments.cpu_set, cpu_limit=arguments.cpu_limit,
+                             startup_stagger_seconds=arguments.startup_stagger),
         encoding="utf-8")
     hosts_path = output_directory / HOSTS_FILE_NAME
     hosts_path.write_text(
@@ -643,6 +687,17 @@ def main():
     else:
         print("cpu limit: none, each switch may use as much CPU as it wants "
               "(change with --cpu-limit)")
+    # The deploy takes at least as long as the last switch's delay, so state
+    # it: with many switches it is the largest part of the deploy time.
+    last_startup_delay_seconds = (len(hostnames) - 1) * arguments.startup_stagger
+    if last_startup_delay_seconds:
+        print(f"stagger  : switches start {arguments.startup_stagger} seconds apart, the last "
+              f"one {describe_duration(last_startup_delay_seconds)} after the first "
+              f"(change with --startup-stagger)")
+    elif arguments.startup_stagger:
+        print("stagger  : only one switch, so nothing to stagger")
+    else:
+        print("stagger  : none, every switch starts at once (change with --startup-stagger)")
     print(f"configs  : {output_directory}/*.cfg")
     print(f"hosts    : {hosts_path}")
     print(f"topology : {topology_path}")

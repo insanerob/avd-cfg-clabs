@@ -87,6 +87,7 @@ startup-configs again.
 | `--mgmt-network` | not set | Docker network name for the lab management network |
 | `--cpu-set` | `0-45` | Lab server cores the switches may run on; `all` means every core |
 | `--cpu-limit` | `2` | Most CPU one switch may use, in cores; `0` means no limit |
+| `--startup-stagger` | `15` | Seconds between one switch starting and the next; `0` starts them all at once |
 
 ### Example output
 
@@ -113,6 +114,7 @@ topology:
       kind: ceos
       startup-config: "dc1-spine1.cfg"
       mgmt-ipv4: "172.20.20.3"
+      startup-delay: 15
 
   links:
     - endpoints: ["dc1-leaf1a:eth1", "dc1-spine1:eth1"]
@@ -273,7 +275,7 @@ the block.
 ### Keeping the lab server responsive while the lab boots
 
 cEOS uses a lot of CPU while it boots. With every switch booting at once, a
-large lab can take every core and leave the server too busy to respond. Two
+large lab can take every core and leave the server too busy to respond. Three
 settings limit that.
 
 **CPU limit per switch.** Each switch may use at most two cores' worth of CPU
@@ -305,16 +307,47 @@ To let the switches use every core, pass `--cpu-set all`.
 real lab: `Management0` was up but the switch had no route to the management
 network. Reserve the highest-numbered cores, as the default does.
 
-The script states both settings every time it runs, with the option that
+**Staggered start.** The switches are started 15 seconds apart by default,
+in hostname order, so they do not all boot at the same moment. The CPU limit
+and the reserved cores were not enough on their own: a large lab starting all
+at once still left the lab server unresponsive.
+
+Each switch gets a `startup-delay` in the topology file, 15 seconds longer
+than the switch before it:
+
+```yaml
+  nodes:
+    "dc1-leaf1a":
+      kind: ceos
+    "dc1-spine1":
+      kind: ceos
+      startup-delay: 15
+    "dc1-spine2":
+      kind: ceos
+      startup-delay: 30
+```
+
+`containerlab deploy` does not finish until the last switch has started, so
+the stagger adds to the deploy time: 40 switches take about 10 minutes longer
+to deploy. Change the gap with `--startup-stagger`, or pass `0` to start
+every switch at once:
+
+```
+avd_to_containerlab.py --startup-stagger 30
+avd_to_containerlab.py --startup-stagger 0
+```
+
+The script states all three settings every time it runs, with the option that
 changes each:
 
 ```
 cores    : switches run on lab server cores 0-45 (change with --cpu-set)
 cpu limit: each switch may use at most 2 cores (change with --cpu-limit)
+stagger  : switches start 15 seconds apart, the last one 9m 45s after the first (change with --startup-stagger)
 ```
 
-Both are written under `kinds.ceos` in the topology file, so they apply to
-every switch:
+The cores and the CPU limit are written under `kinds.ceos` in the topology
+file, so they apply to every switch:
 
 ```yaml
 topology:
