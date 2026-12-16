@@ -136,11 +136,11 @@ DEFAULT_CPU_SET = "0-45"
 CPU_SET_ALL_CORES = "all"
 
 # How long after one switch starts the next one is started unless
-# --startup-stagger says otherwise, in seconds. The CPU limit and the reserved
-# cores bound what the switches can take, but with a large lab every switch
-# booting at the same moment still left the lab server unresponsive. Starting
-# them one at a time spreads the boot load out.
-DEFAULT_STARTUP_STAGGER_SECONDS = 15
+# --startup-stagger says otherwise, in seconds. 0 starts every switch at
+# once. A stagger spreads the boot load out: with a large lab, every switch
+# booting at the same moment can leave the lab server unresponsive even with
+# the CPU limit and the reserved cores.
+DEFAULT_STARTUP_STAGGER_SECONDS = 0
 
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
@@ -587,7 +587,7 @@ def main():
         "--startup-stagger", type=startup_stagger_argument,
         default=DEFAULT_STARTUP_STAGGER_SECONDS, metavar="SECONDS",
         help=f"seconds between one switch starting and the next, so they do "
-             f"not all boot at once; 0 starts them all together "
+             f"not all boot at once, such as 15; 0 starts them all together "
              f"(default: {DEFAULT_STARTUP_STAGGER_SECONDS})")
     arguments = argument_parser.parse_args()
     output_directory = arguments.output_directory
