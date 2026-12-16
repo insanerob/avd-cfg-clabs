@@ -113,6 +113,11 @@ EAPI_STANZA = "management api http-commands"
 # eAPI uses its built-in self-signed certificate.
 EAPI_SSL_PROFILE_LINE_PATTERN = re.compile(r"^(?P<indent>\s+)protocol https ssl profile \S+\s*$")
 
+# The most CPU one switch may use unless --cpu-limit says otherwise, in
+# cores. cEOS uses a lot of CPU while it boots, and without a limit a large
+# lab booting all at once can take every core on the lab server.
+DEFAULT_CPU_LIMIT = 2
+
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
 
@@ -400,8 +405,8 @@ def eos_interface_to_container_interface(eos_interface_name):
 #
 #   cpu_set: the server cores the switches may run on, e.g. "4-47", or None
 #     to let them use every core
-#   cpu_limit: the most CPU one switch may use, in cores, e.g. 2, or None for
-#     no limit
+#   cpu_limit: the most CPU one switch may use, in cores, e.g. 2; None or 0
+#     for no limit
 def render_topology_yaml(lab_name, ceos_image, nodes, links, management_subnet,
                          management_network, write_management_block,
                          cpu_set=None, cpu_limit=None):
@@ -464,16 +469,16 @@ def cpu_set_argument(text):
     return text
 
 
-# Check a --cpu-limit value: a number of cores greater than zero, such as 2
-# or 1.5.
+# Check a --cpu-limit value: a number of cores such as 2 or 1.5, or 0 for no
+# limit.
 def cpu_limit_argument(text):
     try:
         cpu_limit = float(text)
     except ValueError:
-        cpu_limit = 0
-    if cpu_limit <= 0:
+        cpu_limit = -1
+    if cpu_limit < 0:
         raise argparse.ArgumentTypeError(
-            f"{text!r} is not a number of cores greater than zero; use a form such as 2 or 1.5")
+            f"{text!r} is not a number of cores; use a form such as 2 or 1.5, or 0 for no limit")
     return cpu_limit
 
 
@@ -511,9 +516,9 @@ def main():
              "cores 0-3 free for the server itself (default: not set, the "
              "switches use every core)")
     argument_parser.add_argument(
-        "--cpu-limit", type=cpu_limit_argument,
-        help="most CPU one switch may use, in cores, for example 2 "
-             "(default: not set, no limit)")
+        "--cpu-limit", type=cpu_limit_argument, default=DEFAULT_CPU_LIMIT,
+        help=f"most CPU one switch may use, in cores; 0 means no limit "
+             f"(default: {DEFAULT_CPU_LIMIT})")
     arguments = argument_parser.parse_args()
     output_directory = arguments.output_directory
     topology_path = output_directory / f"{arguments.lab_name}.clab.yml"

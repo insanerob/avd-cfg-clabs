@@ -86,7 +86,7 @@ startup-configs again.
 | `--mgmt-subnet` | `172.20.20.0/24` | Management range the switches get addresses from |
 | `--mgmt-network` | not set | Docker network name for the lab management network |
 | `--cpu-set` | not set | Server cores the switches may run on, for example `4-47` |
-| `--cpu-limit` | not set | Most CPU one switch may use, in cores, for example `2` |
+| `--cpu-limit` | `2` | Most CPU one switch may use, in cores; `0` means no limit |
 
 ### Example output
 
@@ -101,6 +101,7 @@ topology:
   kinds:
     ceos:
       image: "ceos:4.32.2F"
+      cpu: 2
 
   nodes:
     "dc1-leaf1a":
@@ -271,19 +272,29 @@ the block.
 
 cEOS uses a lot of CPU while it boots. With every switch booting at once, a
 large lab can take every core and leave the server too busy to respond. Two
-options limit that:
+settings limit that.
+
+**CPU limit per switch.** Each switch may use at most two cores' worth of CPU
+by default. The switches boot more slowly than with no limit, but the total
+stays bounded. Change it with `--cpu-limit`, or pass `0` to remove the limit:
 
 ```
-avd_to_containerlab.py --cpu-set 4-47 --cpu-limit 2
+avd_to_containerlab.py --cpu-limit 4
+avd_to_containerlab.py --cpu-limit 0
 ```
 
-- `--cpu-set 4-47` keeps the switches on cores 4 to 47, so cores 0 to 3 stay
-  free for the server itself (SSH, Docker, containerlab). Adjust the range to
-  the number of cores the server has.
-- `--cpu-limit 2` lets each switch use at most two cores' worth of CPU. The
-  switches boot more slowly, but the total stays bounded.
+**Cores reserved for the server.** `--cpu-set` keeps the switches on the
+cores you list, so the rest stay free for the server itself (SSH, Docker,
+containerlab). On a 48-core server, this reserves cores 0 and 1:
 
-They are written under `kinds.ceos` in the topology file, so they apply to
+```
+avd_to_containerlab.py --cpu-set 2-47
+```
+
+It is not set by default, because the right range depends on how many cores
+the lab server has.
+
+Both are written under `kinds.ceos` in the topology file, so they apply to
 every switch:
 
 ```yaml
@@ -291,12 +302,9 @@ topology:
   kinds:
     ceos:
       image: "ceos:4.32.2F"
-      cpu-set: "4-47"
+      cpu-set: "2-47"
       cpu: 2
 ```
-
-Either option can be used without the other. With neither, the topology file
-has no CPU settings and the switches use every core.
 
 ### Warnings
 
