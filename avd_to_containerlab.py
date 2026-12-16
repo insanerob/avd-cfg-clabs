@@ -119,12 +119,10 @@ EAPI_SSL_PROFILE_LINE_PATTERN = re.compile(r"^(?P<indent>\s+)protocol https ssl 
 DEFAULT_CPU_LIMIT = 2
 
 # The lab server cores the switches may run on unless --cpu-set says
-# otherwise. Core 0 is left out, so the server itself (SSH, Docker,
-# containerlab) always has one core the switches cannot take. The range is
-# for a 48-core lab server (cores 0 to 47): on a server with a different
-# number of cores it must be changed with --cpu-set, because Docker refuses
-# to start a container that asks for a core the server does not have.
-DEFAULT_CPU_SET = "1-47"
+# otherwise: None means every core. No cores are held back by default,
+# because keeping the switches off core 0 (a range of 1-47) left cEOS
+# without a working management address when it was tried on a real lab.
+DEFAULT_CPU_SET = None
 
 # The --cpu-set value that means "no restriction": the switches may run on
 # every core.
@@ -531,11 +529,10 @@ def main():
              "mgmt block to the topology)")
     argument_parser.add_argument(
         "--cpu-set", type=cpu_set_argument, default=DEFAULT_CPU_SET,
-        help=f"lab server cores the switches may run on; the cores left out "
-             f"stay free for the server itself. Use {CPU_SET_ALL_CORES} for "
-             f"every core (default: {DEFAULT_CPU_SET}, which reserves core 0 "
-             f"on a 48-core server; change it if the lab server has a "
-             f"different number of cores)")
+        help=f"lab server cores the switches may run on, for example 0-45; "
+             f"the cores left out stay free for the server itself. Keep "
+             f"core 0 in the list: cEOS lost its management address without "
+             f"it (default: {CPU_SET_ALL_CORES}, the switches use every core)")
     argument_parser.add_argument(
         "--cpu-limit", type=cpu_limit_argument, default=DEFAULT_CPU_LIMIT,
         help=f"most CPU one switch may use, in cores; 0 means no limit "
