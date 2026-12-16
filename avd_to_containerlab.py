@@ -118,6 +118,18 @@ EAPI_SSL_PROFILE_LINE_PATTERN = re.compile(r"^(?P<indent>\s+)protocol https ssl 
 # lab booting all at once can take every core on the lab server.
 DEFAULT_CPU_LIMIT = 2
 
+# The lab server cores the switches may run on unless --cpu-set says
+# otherwise. Core 0 is left out, so the server itself (SSH, Docker,
+# containerlab) always has one core the switches cannot take. The range is
+# for a 48-core lab server (cores 0 to 47): on a server with a different
+# number of cores it must be changed with --cpu-set, because Docker refuses
+# to start a container that asks for a core the server does not have.
+DEFAULT_CPU_SET = "1-47"
+
+# The --cpu-set value that means "no restriction": the switches may run on
+# every core.
+CPU_SET_ALL_CORES = "all"
+
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
 
@@ -460,12 +472,16 @@ def render_topology_yaml(lab_name, ceos_image, nodes, links, management_subnet,
 # --------------------------------------------------------------------------
 
 # Check a --cpu-set value: a comma-separated list of core numbers and ranges,
-# such as "4-47" or "0,2,8-15". Returns it unchanged, or raises the error
-# argparse turns into a usage message.
+# such as "4-47" or "0,2,8-15", or the word "all" for no restriction. Returns
+# the list (None for "all"), or raises the error argparse turns into a usage
+# message.
 def cpu_set_argument(text):
+    if text == CPU_SET_ALL_CORES:
+        return None
     if not re.fullmatch(r"\d+(-\d+)?(,\d+(-\d+)?)*", text):
         raise argparse.ArgumentTypeError(
-            f"{text!r} is not a list of cores; use a form such as 4-47 or 0,2,8-15")
+            f"{text!r} is not a list of cores; use a form such as 4-47 or 0,2,8-15, "
+            f"or {CPU_SET_ALL_CORES} for every core")
     return text
 
 
@@ -511,10 +527,12 @@ def main():
              "(default: not set, containerlab uses its own; setting it adds a "
              "mgmt block to the topology)")
     argument_parser.add_argument(
-        "--cpu-set", type=cpu_set_argument,
-        help="server cores the switches may run on, for example 4-47 to keep "
-             "cores 0-3 free for the server itself (default: not set, the "
-             "switches use every core)")
+        "--cpu-set", type=cpu_set_argument, default=DEFAULT_CPU_SET,
+        help=f"lab server cores the switches may run on; the cores left out "
+             f"stay free for the server itself. Use {CPU_SET_ALL_CORES} for "
+             f"every core (default: {DEFAULT_CPU_SET}, which reserves core 0 "
+             f"on a 48-core server; change it if the lab server has a "
+             f"different number of cores)")
     argument_parser.add_argument(
         "--cpu-limit", type=cpu_limit_argument, default=DEFAULT_CPU_LIMIT,
         help=f"most CPU one switch may use, in cores; 0 means no limit "
@@ -602,6 +620,10 @@ def main():
     print(f"links    : {len(links)}")
     print(f"mgmt     : {management_subnet}, lab server {lab_server_ip}, switches "
           f"{management_ip_by_hostname[hostnames[0]]} - {management_ip_by_hostname[hostnames[-1]]}")
+    cores_description = f"cores {arguments.cpu_set}" if arguments.cpu_set else "every core"
+    limit_description = (
+        f"at most {arguments.cpu_limit:g} per switch" if arguments.cpu_limit else "no limit per switch")
+    print(f"cpu      : {cores_description} of the lab server, {limit_description}")
     print(f"configs  : {output_directory}/*.cfg")
     print(f"hosts    : {hosts_path}")
     print(f"topology : {topology_path}")
