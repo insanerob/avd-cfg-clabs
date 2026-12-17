@@ -22,9 +22,9 @@ image tag against your AVD and ANTA versions on the first run.
 dev agent                                   lab server (/opt/labs/fabric-lab)
 ---------                                   ---------------------------------
 AVD configs
-  -> avd_to_containerlab.py  -> clab_configs/ ----scp---->  *.cfg, *.clab.yml, hosts_clab, anta.env
+  -> avd_to_containerlab.py  -> clab_configs/ ----scp---->  *.cfg, *.clab.yml, hosts_clab,
+                                                             anta_inventory.yml, anta.env
   -> eos_validate_state      -> test_catalogs/ ---scp---->  test_catalogs/
-  -> anta_inventory.yml  -------------------------scp---->  anta_inventory.yml
                                                              containerlab deploy
                                                              run_anta.sh (ANTA)
 anta_results/  <----------------------------------scp-----  anta_results/
@@ -186,14 +186,13 @@ It does these steps in order:
 
 | Step | Where | What |
 |---|---|---|
-| 1 | dev agent | `avd_to_containerlab.py` writes the lab files to `clab_configs/` |
+| 1 | dev agent | `avd_to_containerlab.py` writes the lab files to `clab_configs/`, including `anta_inventory.yml` and `anta.env` |
 | 2 | dev agent | AVD writes the ANTA catalogs |
-| 3 | dev agent | `anta_inventory.yml` is built from `hosts_clab` |
-| 4 | dev agent to server | Lab files, catalogs and inventory are copied across |
-| 5 | server | The lab is destroyed and redeployed |
-| 6 | server | Wait until every switch answers on HTTPS, then for convergence |
-| 7 | server | `run_anta.sh` runs every switch's catalog |
-| 8 | server to dev agent | `anta_results/` is fetched |
+| 3 | dev agent to server | Lab files and catalogs are copied across |
+| 4 | server | The lab is destroyed and redeployed |
+| 5 | server | Wait until every switch answers on HTTPS, then for convergence |
+| 6 | server | `run_anta.sh` runs every switch's catalog |
+| 7 | server to dev agent | `anta_results/` is fetched |
 
 The exit code is 0 when every test passed and non-zero otherwise, so a
 pipeline job can pass or fail on it. The results are fetched either way.

@@ -26,6 +26,8 @@ boot the fabric as a containerlab lab:
 - a lab copy of each switch config, used as the node's `startup-config`
 - `hosts_clab`: each switch's hostname and lab management IP, in `/etc/hosts`
   format
+- `anta_inventory.yml`: the same switches and addresses in the form the ANTA
+  test tool reads (see [`anta/`](anta/))
 - `anta.env`: the login of the lab-only admin user added to every lab config
 
 All of it goes into one folder, `clab_configs`, so the lab can be moved by
@@ -47,6 +49,7 @@ output is written to a `clab_configs` folder inside the current folder:
 clab_configs/
     fabric-lab.clab.yml
     hosts_clab
+    anta_inventory.yml
     anta.env
     dc1-leaf1a.cfg
     dc1-spine1.cfg
@@ -84,7 +87,7 @@ startup-configs again.
 | `--configs-directory` | current folder | Folder of AVD `.cfg` files |
 | `--lab-name` | `fabric-lab` | containerlab lab name; also names the output file |
 | `--ceos-image` | `ceos:latest` | cEOS image name as imported into docker/podman |
-| `--output-directory` | `./clab_configs` | Folder the topology file, lab configs and `hosts_clab` are written to |
+| `--output-directory` | `./clab_configs` | Folder the topology file, lab configs, `hosts_clab` and the other lab files are written to |
 | `--mgmt-subnet` | `172.20.20.0/24` | Management range the switches get addresses from |
 | `--mgmt-network` | not set | Docker network name for the lab management network |
 | `--cpu-set` | `0-45` | Lab server cores the switches may run on; `all` means every core |
