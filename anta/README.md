@@ -22,7 +22,7 @@ image tag against your AVD and ANTA versions on the first run.
 dev agent                                   lab server (/opt/labs/fabric-lab)
 ---------                                   ---------------------------------
 AVD configs
-  -> avd_to_containerlab.py  -> clab_configs/ ----scp---->  *.cfg, *.clab.yml, hosts_clab
+  -> avd_to_containerlab.py  -> clab_configs/ ----scp---->  *.cfg, *.clab.yml, hosts_clab, anta.env
   -> eos_validate_state      -> test_catalogs/ ---scp---->  test_catalogs/
   -> anta_inventory.yml  -------------------------scp---->  anta_inventory.yml
                                                              containerlab deploy
@@ -105,19 +105,24 @@ touch the server's system Python packages.
    sudo -u svc_labs /opt/labs/anta-venv/bin/anta --version
    ```
 
-5. **Store the switch login** in a file only the service account can read:
+5. **The switch login needs no setup.** `avd_to_containerlab.py` adds a
+   lab-only admin user, `lab_admin`, to every lab config and writes its login
+   to `anta.env` in `clab_configs`. That file is copied to the lab folder
+   with the configs, and `run_anta.sh` reads it:
 
    ```
-   sudo -u svc_labs sh -c 'umask 077; cat > /opt/labs/fabric-lab/anta.env' <<'EOF'
-   ANTA_USERNAME=admin
+   ANTA_USERNAME=lab_admin
    ANTA_PASSWORD='<password>'
-   EOF
    ```
 
-   The login is a user defined in the AVD configs. Keep the single quotes
-   round the password: the file is read by the shell, and they stop
-   characters such as `$` or `!` being interpreted. Add `ANTA_ENABLE=true` if
-   that user needs `enable`.
+   No production login is stored on the lab server. The password is new on
+   every run unless `LAB_ADMIN_PASSWORD` is set when the script runs, so
+   always copy `anta.env` together with the configs it was written with.
+   After copying, check only the service account can read it:
+
+   ```
+   chmod 600 /opt/labs/fabric-lab/anta.env
+   ```
 
 6. **Install `run_anta.sh`:**
 
@@ -130,7 +135,8 @@ touch the server's system Python packages.
    server with the lab deployed:
 
    ```
-   curl -sk -u admin:'<password>' https://172.20.20.2/command-api \
+   cd /opt/labs/fabric-lab && . ./anta.env
+   curl -sk -u "$ANTA_USERNAME:$ANTA_PASSWORD" https://172.20.20.2/command-api \
      -d '{"jsonrpc":"2.0","method":"runCmds","params":{"version":1,"cmds":["show version"]},"id":1}'
    ```
 

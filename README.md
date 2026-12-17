@@ -26,6 +26,7 @@ boot the fabric as a containerlab lab:
 - a lab copy of each switch config, used as the node's `startup-config`
 - `hosts_clab`: each switch's hostname and lab management IP, in `/etc/hosts`
   format
+- `anta.env`: the login of the lab-only admin user added to every lab config
 
 All of it goes into one folder, `clab_configs`, so the lab can be moved by
 copying that folder. The AVD configs themselves are never modified.
@@ -46,6 +47,7 @@ output is written to a `clab_configs` folder inside the current folder:
 clab_configs/
     fabric-lab.clab.yml
     hosts_clab
+    anta.env
     dc1-leaf1a.cfg
     dc1-spine1.cfg
 ```
@@ -243,6 +245,55 @@ first three make the switch reachable from the lab server:
 
    The profile's own definition under `management security`, and SSL
    profiles used by other services such as gNMI, are left as they are.
+
+9. A lab-only admin user, `lab_admin`, is added, so nothing on the lab server
+   needs a production login:
+
+   ```
+   username lab_admin privilege 15 role network-admin secret 0 <password>
+   ```
+
+   See [The lab login](#the-lab-login) below. The users already in the
+   config are left as they are.
+
+### The lab login
+
+Every lab config gets the same `lab_admin` user, and its login is written to
+`clab_configs/anta.env`, readable only by the user who ran the script:
+
+```
+ANTA_USERNAME=lab_admin
+ANTA_PASSWORD='<password>'
+```
+
+Tools on the lab server (ANTA, `curl`, SSH) log in with it, so no production
+user name or password has to be stored there. The file is in the form
+[`anta/run_anta.sh`](anta/) reads, and it is copied to the lab server with
+the rest of the folder.
+
+**The password.** By default a new random password is made on every run. The
+configs and `anta.env` from one run always match, so copy and deploy them
+together. To choose the password yourself, set the `LAB_ADMIN_PASSWORD`
+environment variable before running the script (in a pipeline, from a secret
+variable):
+
+```
+export LAB_ADMIN_PASSWORD='<password>'
+avd_to_containerlab.py
+```
+
+It may use letters, digits and `_ . @ % + = : , -`. An environment variable
+is used, not an option, so the password does not show in the process list or
+the shell history.
+
+**Things to know:**
+
+- The password is in clear text in the lab `.cfg` files (`secret 0`) until
+  EOS loads them and hashes it, and in `anta.env`. Treat `clab_configs` as
+  holding a password, and do not commit it to a repository.
+- It is a lab-only login. Do not reuse a production password for it.
+- The production users in the AVD configs are still in the lab copies, as
+  password hashes. They are not removed.
 
 ### Using the hosts file
 

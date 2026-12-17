@@ -19,12 +19,15 @@ folder with four changes so the switch is reachable on it:
 It also sets the CLI prompt to LAB_<hostname>, so a lab session cannot be
 mistaken for a real switch, and shuts down the TerminAttr daemon, which has no
 CloudVision to talk to in the lab, and removes the SNMP configuration, which
-the lab does not need. The AVD configs themselves are never modified.
+the lab does not need. It also adds a lab-only admin user, lab_admin, so the
+lab server never needs a production login. The AVD configs themselves are
+never modified.
 
 Everything the lab needs is written into the clab_configs folder: the
-topology file, the lab copies of the configs it uses as startup-configs, and
-a hosts_clab file listing the switch addresses in /etc/hosts format. Copy
-that one folder to the lab server and deploy from inside it.
+topology file, the lab copies of the configs it uses as startup-configs, a
+hosts_clab file listing the switch addresses in /etc/hosts format, and an
+anta.env file holding the lab_admin login. Copy that one folder to the lab
+server and deploy from inside it.
 
 Cabling is taken from the interface descriptions AVD generates, which name the
 peer switch and peer port, for example:
@@ -42,7 +45,10 @@ Example:
 
 import argparse
 import ipaddress
+import os
 import re
+import secrets
+import string
 import sys
 from pathlib import Path
 
@@ -141,6 +147,31 @@ CPU_SET_ALL_CORES = "all"
 # booting at the same moment can leave the lab server unresponsive even with
 # the CPU limit and the reserved cores.
 DEFAULT_STARTUP_STAGGER_SECONDS = 0
+
+# The admin user added to every lab config. It exists only in the lab copies,
+# so tools on the lab server (ANTA, curl, SSH) log in with it and no
+# production login has to be stored there.
+LAB_ADMIN_USERNAME = "lab_admin"
+
+# The environment variable the lab_admin password is read from. When it is
+# not set a new random password is made on every run. An environment variable
+# is used, not a command line option, so the password does not show in the
+# process list or the shell history.
+LAB_ADMIN_PASSWORD_VARIABLE = "LAB_ADMIN_PASSWORD"
+
+# Length and characters of a generated password. Letters and digits only, so
+# it needs no quoting in an EOS config or a shell file.
+GENERATED_PASSWORD_LENGTH = 20
+GENERATED_PASSWORD_CHARACTERS = string.ascii_letters + string.digits
+
+# A password given in the environment variable may also use these
+# punctuation characters. Spaces, quotes and the like are refused because
+# the password is written into an EOS config line and a shell file.
+ALLOWED_PASSWORD_PATTERN = re.compile(r"[A-Za-z0-9_.@%+=:,-]+")
+
+# The file the lab_admin login is written to, in the form ANTA's run script
+# reads.
+LOGIN_FILE_NAME = "anta.env"
 
 # Sequence number of the ACL entry that lets the lab server in.
 LAB_SERVER_ACL_SEQUENCE = 998
@@ -292,7 +323,12 @@ def is_top_level_line(config_line):
 #      (such as the ACL) are kept.
 #   8. An SSL profile on eAPI's "protocol https" line is removed, because the
 #      profile's certificate files are not present in the lab.
-def build_lab_config(config_text, management_address, lab_server_ip):
+#   9. A lab-only admin user, lab_admin, is added with the given password.
+#      The password is written in clear text ("secret 0"), which EOS hashes
+#      when it loads the config; it is a lab-only login and the same password
+#      is in the anta.env file next to the configs. The users already in the
+#      config are left as they are.
+def build_lab_config(config_text, management_address, lab_server_ip, lab_admin_password):
     lab_lines = []
     acl_names_found = set()
     vrf_is_defined = False
@@ -331,6 +367,8 @@ def build_lab_config(config_text, management_address, lab_server_ip):
                 continue                 # dropped; a fresh stanza is added below
             if config_line.startswith("prompt "):
                 continue                 # dropped; the lab prompt is added below
+            if config_line.startswith(f"username {LAB_ADMIN_USERNAME} "):
+                continue                 # dropped; the lab user is added below
             if config_line.startswith(SNMP_LINE_PREFIXES):
                 just_removed_snmp_line = True
                 continue                 # dropped; the lab has no SNMP
@@ -363,7 +401,13 @@ def build_lab_config(config_text, management_address, lab_server_ip):
     # The prompt and the management stanza go at the very end of the config,
     # just before the closing "end" line, so the VRF the stanza uses is always
     # defined first.
-    management_lines = [f"prompt {LAB_PROMPT}", "!"]
+    management_lines = [
+        f"prompt {LAB_PROMPT}",
+        "!",
+        f"username {LAB_ADMIN_USERNAME} privilege 15 role network-admin "
+        f"secret 0 {lab_admin_password}",
+        "!",
+    ]
     if not vrf_is_defined:
         management_lines += [f"vrf instance {LAB_MANAGEMENT_VRF}", "!"]
     management_lines += [
@@ -521,6 +565,37 @@ def cpu_limit_argument(text):
     return cpu_limit
 
 
+# Work out the lab_admin password: the one in the LAB_ADMIN_PASSWORD
+# environment variable when it is set, otherwise a new random one. Returns
+# (password, True if it was generated). Raises ValueError when the variable
+# holds a password that cannot be written safely into the lab files.
+def choose_lab_admin_password():
+    password_from_environment = os.environ.get(LAB_ADMIN_PASSWORD_VARIABLE)
+    if password_from_environment is None:
+        generated_password = "".join(
+            secrets.choice(GENERATED_PASSWORD_CHARACTERS)
+            for _ in range(GENERATED_PASSWORD_LENGTH))
+        return generated_password, True
+    if not ALLOWED_PASSWORD_PATTERN.fullmatch(password_from_environment):
+        raise ValueError(
+            f"the password in {LAB_ADMIN_PASSWORD_VARIABLE} is empty or has a character "
+            f"that is not allowed; use letters, digits and _ . @ % + = : , - only")
+    return password_from_environment, False
+
+
+# Write the lab_admin login to a file only the owner can read, in the form
+# run_anta.sh loads. An existing file is replaced, because a file left by an
+# earlier run holds a password the new configs no longer use.
+def write_login_file(login_path, lab_admin_password):
+    login_path.unlink(missing_ok=True)
+    file_descriptor = os.open(login_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(file_descriptor, "w", encoding="utf-8") as login_file:
+        login_file.write(
+            "# Generated by avd_to_containerlab.py - the lab-only login in the lab configs.\n"
+            f"ANTA_USERNAME={LAB_ADMIN_USERNAME}\n"
+            f"ANTA_PASSWORD='{lab_admin_password}'\n")
+
+
 # Check a --startup-stagger value: a whole number of seconds, or 0 to start
 # every switch at once.
 def startup_stagger_argument(text):
@@ -634,6 +709,11 @@ def main():
               f"read from, and they would be overwritten; choose a different "
               f"--output-directory", file=sys.stderr)
         return 1
+    try:
+        lab_admin_password, password_was_generated = choose_lab_admin_password()
+    except ValueError as password_error:
+        print(f"error: {password_error}", file=sys.stderr)
+        return 1
     output_directory.mkdir(parents=True, exist_ok=True)
     nodes = []
     hostnames_missing_acl = {}
@@ -643,7 +723,7 @@ def main():
             f"{management_ip_by_hostname[hostname]}/{management_subnet.prefixlen}")
         lab_config_text, missing_acl_names = build_lab_config(
             config_path.read_text(encoding="utf-8", errors="replace"),
-            management_address, lab_server_ip)
+            management_address, lab_server_ip, lab_admin_password)
         (output_directory / config_path.name).write_text(lab_config_text, encoding="utf-8")
         for acl_name in missing_acl_names:
             hostnames_missing_acl.setdefault(acl_name, []).append(hostname)
@@ -666,6 +746,8 @@ def main():
     hosts_path = output_directory / HOSTS_FILE_NAME
     hosts_path.write_text(
         render_hosts_file(arguments.lab_name, management_ip_by_hostname), encoding="utf-8")
+    login_path = output_directory / LOGIN_FILE_NAME
+    write_login_file(login_path, lab_admin_password)
 
     # Step 6: summarise. A switch with no links at all is worth a look, as it
     # usually means its descriptions were not in a recognised format.
@@ -698,6 +780,10 @@ def main():
         print("stagger  : only one switch, so nothing to stagger")
     else:
         print("stagger  : none, every switch starts at once (change with --startup-stagger)")
+    password_source = ("a new random password" if password_was_generated
+                       else f"the password from {LAB_ADMIN_PASSWORD_VARIABLE}")
+    print(f"lab login: user {LAB_ADMIN_USERNAME} added to every switch with {password_source}, "
+          f"written to {login_path}")
     print(f"configs  : {output_directory}/*.cfg")
     print(f"hosts    : {hosts_path}")
     print(f"topology : {topology_path}")
