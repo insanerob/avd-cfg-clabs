@@ -215,6 +215,19 @@ ssh svc_labs@lab-server "cd /opt/labs/fabric-lab && sudo containerlab destroy -t
 `anta_results/<hostname>.json` holds one entry per test, each with a `result`
 of `success`, `failure`, `error` or `skipped`, and the failure messages.
 
+The last thing `run_anta.sh` does is write `anta_results/anta_finished`, so
+whatever started the run can wait for that file before fetching the results.
+It is written however the script ends, including on an error, and is removed
+when the next run starts. It holds the script's exit code and the time:
+
+```
+exit_code=1
+finished=2026-12-17 14:02:11 GMT
+```
+
+`exit_code` is 0 when every switch passed, 1 when any test failed, and 2
+when the tests could not be run at all.
+
 For a readable report per switch instead, change `json -o ...json` in
 `run_anta.sh` to `md-report --md-output ...md`.
 

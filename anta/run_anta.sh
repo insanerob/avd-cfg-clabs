@@ -4,7 +4,12 @@
 # Runs each switch's ANTA catalog against the containerlab lab
 # and saves one JSON results file per switch in anta_results/.
 #
-# Exit code: 0 when every switch passed, 1 when any switch had a failure.
+# Exit code: 0 when every switch passed, 1 when any switch had a failure,
+# 2 when the tests could not be run at all.
+#
+# The last thing the script does, however it ends, is write the file
+# anta_results/anta_finished. Whatever started the run can wait for that file
+# to know the results are complete. It holds the exit code and the time.
 #
 # ANTA runs directly on the lab server, from its own Python virtual
 # environment, so the tests come from the lab server's own management address
@@ -26,7 +31,20 @@ set -a
 . ./anta.env
 set +a
 
-rm -rf anta_results && mkdir anta_results
+# Starting a run removes the old results, including the old anta_finished
+# file, so the file only ever means "this run has finished".
+rm -rf anta_results && mkdir anta_results || exit 2
+
+# Write the anta_finished file as the script exits, whatever the reason:
+# every switch tested, or an error part way through.
+write_finished_file() {
+    exit_code=$?
+    {
+        echo "exit_code=$exit_code"
+        echo "finished=$(date '+%Y-%m-%d %H:%M:%S %Z')"
+    } > anta_results/anta_finished
+}
+trap write_finished_file EXIT
 
 # Catalog files are named after the switch they belong to: <hostname>.yml or
 # <hostname>.yaml, or <hostname>-catalog.yml as AVD writes them.
