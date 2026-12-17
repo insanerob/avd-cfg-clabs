@@ -13,6 +13,12 @@ directly, from its own Python virtual environment.
 | `lab_anta_pipeline.sh` | dev agent | The whole run: build, push, deploy, test, fetch results |
 | `run_anta.sh` | lab server | Runs each switch's catalog and writes the results |
 
+`run_anta.sh` runs every catalog file in `test_catalogs/` against the switch
+the file is named after: `dc1-leaf1a.yml`, `dc1-leaf1a.yaml` and
+`dc1-leaf1a-catalog.yml` (the name AVD uses) all belong to switch
+`dc1-leaf1a`. The name must match the switch's hostname in
+`anta_inventory.yml`.
+
 Neither script has been run end to end yet. Check the option names and the
 image tag against your AVD and ANTA versions on the first run.
 

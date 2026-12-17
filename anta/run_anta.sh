@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs on the LAB SERVER.
 #
-# Runs each switch's AVD-generated ANTA catalog against the containerlab lab
+# Runs each switch's ANTA catalog against the containerlab lab
 # and saves one JSON results file per switch in anta_results/.
 #
 # Exit code: 0 when every switch passed, 1 when any switch had a failure.
@@ -28,10 +28,24 @@ set +a
 
 rm -rf anta_results && mkdir anta_results
 
+# Catalog files are named after the switch they belong to: <hostname>.yml or
+# <hostname>.yaml, or <hostname>-catalog.yml as AVD writes them.
+shopt -s nullglob
+catalog_files=(test_catalogs/*.yml test_catalogs/*.yaml)
+shopt -u nullglob
+if [ ${#catalog_files[@]} -eq 0 ]; then
+    echo "error: no .yml or .yaml catalog files found in $LAB_DIR/test_catalogs" >&2
+    exit 2
+fi
+
 any_switch_failed=0
-for catalog_file in test_catalogs/*-catalog.yml; do
-    # Catalog files are named <hostname>-catalog.yml; each belongs to one switch.
-    switch_name=$(basename "$catalog_file" -catalog.yml)
+for catalog_file in "${catalog_files[@]}"; do
+    # Take the switch name from the file name: drop the folder, the
+    # extension, and the "-catalog" ending if there is one.
+    switch_name=$(basename "$catalog_file")
+    switch_name=${switch_name%.yml}
+    switch_name=${switch_name%.yaml}
+    switch_name=${switch_name%-catalog}
     echo "== $switch_name"
 
     "$ANTA_COMMAND" nrfu --inventory anta_inventory.yml --catalog "$catalog_file" \
