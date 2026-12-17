@@ -47,8 +47,6 @@ import argparse
 import ipaddress
 import os
 import re
-import secrets
-import string
 import sys
 from pathlib import Path
 
@@ -153,20 +151,21 @@ DEFAULT_STARTUP_STAGGER_SECONDS = 0
 # production login has to be stored there.
 LAB_ADMIN_USERNAME = "lab_admin"
 
-# The environment variable the lab_admin password is read from. When it is
-# not set a new random password is made on every run. An environment variable
-# is used, not a command line option, so the password does not show in the
-# process list or the shell history.
+# The lab_admin password unless the LAB_ADMIN_PASSWORD environment variable
+# gives another. It is the same on every run, so a pipeline can rely on it.
+#
+# CHANGE THIS BEFORE USING THE SCRIPT ON YOUR OWN LAB. The value below is
+# published with the script, so anyone can read it.
+DEFAULT_LAB_ADMIN_PASSWORD = "MXjXbTX0dEXALHyIXfUE"
+
+# The environment variable that overrides the password above. An environment
+# variable is used, not a command line option, so the password does not show
+# in the process list or the shell history.
 LAB_ADMIN_PASSWORD_VARIABLE = "LAB_ADMIN_PASSWORD"
 
-# Length and characters of a generated password. Letters and digits only, so
-# it needs no quoting in an EOS config or a shell file.
-GENERATED_PASSWORD_LENGTH = 20
-GENERATED_PASSWORD_CHARACTERS = string.ascii_letters + string.digits
-
-# A password given in the environment variable may also use these
-# punctuation characters. Spaces, quotes and the like are refused because
-# the password is written into an EOS config line and a shell file.
+# A password may use letters, digits and these punctuation characters.
+# Spaces, quotes and the like are refused because the password is written
+# into an EOS config line and a shell file.
 ALLOWED_PASSWORD_PATTERN = re.compile(r"[A-Za-z0-9_.@%+=:,-]+")
 
 # The file the lab_admin login is written to, in the form ANTA's run script
@@ -566,21 +565,22 @@ def cpu_limit_argument(text):
 
 
 # Work out the lab_admin password: the one in the LAB_ADMIN_PASSWORD
-# environment variable when it is set, otherwise a new random one. Returns
-# (password, True if it was generated). Raises ValueError when the variable
-# holds a password that cannot be written safely into the lab files.
+# environment variable when it is set, otherwise the default at the top of
+# this file. Returns (password, True if it is the default). Raises ValueError
+# when the password cannot be written safely into the lab files.
 def choose_lab_admin_password():
     password_from_environment = os.environ.get(LAB_ADMIN_PASSWORD_VARIABLE)
     if password_from_environment is None:
-        generated_password = "".join(
-            secrets.choice(GENERATED_PASSWORD_CHARACTERS)
-            for _ in range(GENERATED_PASSWORD_LENGTH))
-        return generated_password, True
-    if not ALLOWED_PASSWORD_PATTERN.fullmatch(password_from_environment):
+        lab_admin_password, password_source = (
+            DEFAULT_LAB_ADMIN_PASSWORD, "DEFAULT_LAB_ADMIN_PASSWORD in the script")
+    else:
+        lab_admin_password, password_source = (
+            password_from_environment, f"the {LAB_ADMIN_PASSWORD_VARIABLE} environment variable")
+    if not ALLOWED_PASSWORD_PATTERN.fullmatch(lab_admin_password):
         raise ValueError(
-            f"the password in {LAB_ADMIN_PASSWORD_VARIABLE} is empty or has a character "
-            f"that is not allowed; use letters, digits and _ . @ % + = : , - only")
-    return password_from_environment, False
+            f"the password in {password_source} is empty or has a character that is not "
+            f"allowed; use letters, digits and _ . @ % + = : , - only")
+    return lab_admin_password, password_from_environment is None
 
 
 # Write the lab_admin login to a file only the owner can read, in the form
@@ -710,7 +710,7 @@ def main():
               f"--output-directory", file=sys.stderr)
         return 1
     try:
-        lab_admin_password, password_was_generated = choose_lab_admin_password()
+        lab_admin_password, password_is_default = choose_lab_admin_password()
     except ValueError as password_error:
         print(f"error: {password_error}", file=sys.stderr)
         return 1
@@ -780,7 +780,7 @@ def main():
         print("stagger  : only one switch, so nothing to stagger")
     else:
         print("stagger  : none, every switch starts at once (change with --startup-stagger)")
-    password_source = ("a new random password" if password_was_generated
+    password_source = ("the default password in the script" if password_is_default
                        else f"the password from {LAB_ADMIN_PASSWORD_VARIABLE}")
     print(f"lab login: user {LAB_ADMIN_USERNAME} added to every switch with {password_source}, "
           f"written to {login_path}")

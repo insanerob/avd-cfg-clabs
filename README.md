@@ -271,20 +271,28 @@ user name or password has to be stored there. The file is in the form
 [`anta/run_anta.sh`](anta/) reads, and it is copied to the lab server with
 the rest of the folder.
 
-**The password.** By default a new random password is made on every run. The
-configs and `anta.env` from one run always match, so copy and deploy them
-together. To choose the password yourself, set the `LAB_ADMIN_PASSWORD`
-environment variable before running the script (in a pipeline, from a secret
-variable):
+**The password.** It is the same on every run, so a pipeline can rely on it.
+It comes from `DEFAULT_LAB_ADMIN_PASSWORD` near the top of the script:
+
+```python
+DEFAULT_LAB_ADMIN_PASSWORD = "<password>"
+```
+
+**Change that value in your copy of the script before using it on your own
+lab.** The one in this repository is published, so anyone can read it.
+
+To give the password without editing the script, set the
+`LAB_ADMIN_PASSWORD` environment variable (in a pipeline, from a secret
+variable). It overrides the value in the script:
 
 ```
 export LAB_ADMIN_PASSWORD='<password>'
 avd_to_containerlab.py
 ```
 
-It may use letters, digits and `_ . @ % + = : , -`. An environment variable
-is used, not an option, so the password does not show in the process list or
-the shell history.
+Either way the password may use letters, digits and `_ . @ % + = : , -`. An
+environment variable is used, not an option, so the password does not show
+in the process list or the shell history.
 
 **Things to know:**
 

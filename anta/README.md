@@ -115,10 +115,10 @@ touch the server's system Python packages.
    ANTA_PASSWORD='<password>'
    ```
 
-   No production login is stored on the lab server. The password is new on
-   every run unless `LAB_ADMIN_PASSWORD` is set when the script runs, so
-   always copy `anta.env` together with the configs it was written with.
-   After copying, check only the service account can read it:
+   No production login is stored on the lab server. The password is the
+   one set in `avd_to_containerlab.py` (change the published default before
+   using it), or in the `LAB_ADMIN_PASSWORD` environment variable when the
+   script runs. After copying, check only the service account can read it:
 
    ```
    chmod 600 /opt/labs/fabric-lab/anta.env
